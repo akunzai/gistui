@@ -101,16 +101,24 @@ fn fetch_gist_list_surfaces_stderr_on_failure() {
     assert!(err.to_string().contains("Bad credentials"));
 }
 
+/// Issue #584: the gist record names the file's `raw_url`, and the text comes from there.
 #[test]
-fn fetch_gist_file_content_reads_the_gist_record() {
-    let runner = FakeRunner::new(vec![FakeRunner::ok(
-        r#"{"files":{"config.toml":{"content":"hello = true\n"}}}"#,
-    )]);
+fn fetch_gist_file_content_reads_the_raw_url_the_gist_record_names() {
+    let url = "https://gist.githubusercontent.com/u/abc123/raw/0123/config.toml";
+    let runner = FakeRunner::new(vec![
+        FakeRunner::ok(&format!(
+            r#"{{"files":{{"config.toml":{{"content":"(not read)","raw_url":"{url}"}}}}}}"#
+        )),
+        FakeRunner::ok("hello = true\n"),
+    ]);
 
     let content = fetch_gist_file_content(&runner, "abc123", "config.toml", None).unwrap();
 
     assert_eq!(content, "hello = true\n");
-    assert_eq!(runner.calls.borrow()[0], gist_get_plan("abc123"));
+    assert_eq!(
+        *runner.calls.borrow(),
+        vec![gist_get_plan("abc123"), raw_get(url)]
+    );
 }
 
 #[test]

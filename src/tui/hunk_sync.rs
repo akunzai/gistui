@@ -281,11 +281,16 @@ mod tests {
         file
     }
 
-    fn response(content: &str) -> CommandOutput {
-        CommandOutput::ok(
-            serde_json::json!({"files":{"a.txt":{"content":content,"truncated":false}}})
-                .to_string(),
-        )
+    /// The gist record naming `a.txt`, then its raw body: the text is read from the
+    /// record's `raw_url`, not its `content` (issue #584).
+    fn response(content: &str) -> Vec<CommandOutput> {
+        let record = serde_json::json!({"files":{"a.txt":{
+            "content": "(not read)", "truncated": false, "raw_url": OLD_URL
+        }}});
+        vec![
+            CommandOutput::ok(record.to_string()),
+            CommandOutput::ok(content),
+        ]
     }
 
     fn open(path: &std::path::Path, runner: Arc<SeqRunner>) -> (AppState, Jobs) {
@@ -335,13 +340,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.txt");
         std::fs::write(&path, LOCAL).unwrap();
-        let runner = Arc::new(SeqRunner::new(vec![
-            response(GIST),
-            response(GIST),
-            CommandOutput::err("HTTP 502"),
-            response(GIST),
-            CommandOutput::ok(""),
-        ]));
+        let runner = Arc::new(SeqRunner::new(
+            [
+                response(GIST),
+                response(GIST),
+                vec![CommandOutput::err("HTTP 502")],
+                response(GIST),
+                vec![CommandOutput::ok("")],
+            ]
+            .concat(),
+        ));
         let (mut state, mut jobs) = open(&path, runner.clone());
         let file = cache_gist_side(&mut state);
         state.handle_key(KeyCode::Char(']'));
@@ -396,9 +404,13 @@ mod tests {
             super::super::gist_content::ContentLookup::Miss(_)
         ));
         let calls = runner.recorded();
-        assert_eq!(calls.len(), 5);
+        assert_eq!(
+            calls.len(),
+            8,
+            "three fetches of a record and its raw body, two writes"
+        );
         let payload: serde_json::Value =
-            serde_json::from_str(calls[4].input_body.as_deref().unwrap()).unwrap();
+            serde_json::from_str(calls[7].input_body.as_deref().unwrap()).unwrap();
         assert_eq!(
             payload["files"]["a.txt"]["content"],
             "local\nsame\ngist\nsame\nkeep gist\n"
@@ -411,14 +423,17 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("a.txt");
             std::fs::write(&path, LOCAL).unwrap();
-            let runner = Arc::new(SeqRunner::new(vec![
-                response(GIST),
-                response(if change_local {
-                    GIST
-                } else {
-                    "external edit\n"
-                }),
-            ]));
+            let runner = Arc::new(SeqRunner::new(
+                [
+                    response(GIST),
+                    response(if change_local {
+                        GIST
+                    } else {
+                        "external edit\n"
+                    }),
+                ]
+                .concat(),
+            ));
             let (mut state, mut jobs) = open(&path, runner.clone());
             state.handle_key(KeyCode::Char(']'));
             state.handle_key(KeyCode::Char('['));
@@ -426,7 +441,7 @@ mod tests {
                 std::fs::write(&path, "external edit\n").unwrap();
             }
             save(&mut state, &mut jobs);
-            assert_eq!(runner.calls().len(), 2, "no PATCH after stale preview");
+            assert_eq!(runner.calls().len(), 4, "no PATCH after stale preview");
             assert_eq!(
                 std::fs::read_to_string(&path).unwrap(),
                 if change_local {
@@ -449,12 +464,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.txt");
         std::fs::write(&path, LOCAL).unwrap();
-        let runner = Arc::new(SeqRunner::new(vec![response(GIST), response(GIST)]));
+        let runner = Arc::new(SeqRunner::new([response(GIST), response(GIST)].concat()));
         let (mut state, mut jobs) = open(&path, runner.clone());
         let file = cache_gist_side(&mut state);
         state.handle_key(KeyCode::Char('['));
         save(&mut state, &mut jobs);
-        assert_eq!(runner.calls().len(), 2);
+        assert_eq!(
+            runner.calls().len(),
+            4,
+            "two fetches of a record and its raw body"
+        );
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             "old\nsame\nold\nsame\nkeep local\n"
@@ -475,10 +494,9 @@ mod tests {
     fn a_failed_preflight_keeps_both_buffers_and_creates_no_local_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.txt");
-        let runner = Arc::new(SeqRunner::new(vec![
-            response("a\n"),
-            CommandOutput::err("HTTP 403"),
-        ]));
+        let runner = Arc::new(SeqRunner::new(
+            [response("a\n"), vec![CommandOutput::err("HTTP 403")]].concat(),
+        ));
         let (mut state, mut jobs) = open(&path, runner.clone());
         state.handle_key(KeyCode::Char('['));
         save(&mut state, &mut jobs);
@@ -495,7 +513,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.txt");
         std::fs::write(&path, LOCAL).unwrap();
-        let runner = Arc::new(SeqRunner::new(vec![response(GIST), response(GIST)]));
+        let runner = Arc::new(SeqRunner::new([response(GIST), response(GIST)].concat()));
         let (mut state, mut jobs) = open(&path, runner);
         state.handle_key(KeyCode::Char('['));
         assert_eq!(state.request_hunk_quit(), KeyOutcome::None);
@@ -520,11 +538,9 @@ mod tests {
             dir.path(),
             crate::domain::PinnedMapping::fixture(&path, "g1", "a.txt"),
         );
-        let runner = Arc::new(SeqRunner::new(vec![
-            response(GIST),
-            response(GIST),
-            CommandOutput::ok(""),
-        ]));
+        let runner = Arc::new(SeqRunner::new(
+            [response(GIST), response(GIST), vec![CommandOutput::ok("")]].concat(),
+        ));
         let (mut state, mut jobs) = open(&path, runner);
         state.pinned = stored.pinned;
         state.config_store = stored.config_store;

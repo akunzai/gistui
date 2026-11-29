@@ -493,10 +493,15 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
-    /// A runner whose one `gh api gists/g1` call returns `content` as gist `g1`'s `filename`.
+    /// A runner whose `gh api gists/g1` call names gist `g1`'s `filename` and whose fetch of
+    /// that file's `raw_url` returns `content` (issue #584).
     fn gist_serving(filename: &str, content: &str) -> Arc<SeqRunner> {
-        let body = serde_json::json!({ "files": { filename: { "content": content } } });
-        Arc::new(SeqRunner::new(vec![CommandOutput::ok(body.to_string())]))
+        let url = format!("https://gist.githubusercontent.com/u/g1/raw/rev/{filename}");
+        let body = serde_json::json!({ "files": { filename: { "content": "(not read)", "raw_url": url } } });
+        Arc::new(SeqRunner::new(vec![
+            CommandOutput::ok(body.to_string()),
+            CommandOutput::ok(content),
+        ]))
     }
 
     /// Drive one request through the workflow: dispatch, run the fetch inline against
@@ -831,7 +836,15 @@ mod tests {
 
         run(&mut state, &runner, request);
 
-        assert_eq!(runner.calls(), vec![crate::gh::gist_get_plan("g1")]);
+        assert_eq!(
+            runner.calls(),
+            vec![
+                crate::gh::gist_get_plan("g1"),
+                crate::actions::test_support::raw_get(
+                    "https://gist.githubusercontent.com/u/g1/raw/rev/a.txt"
+                ),
+            ]
+        );
         assert!(state.screen.is_pins(), "no Confirm: {:?}", state.screen);
         assert_eq!(
             state.status.as_deref(),

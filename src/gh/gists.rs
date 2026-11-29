@@ -42,8 +42,10 @@ pub fn current_user_plan() -> CommandPlan {
     }
 }
 
-/// Plan for one gist's REST record (`GET /gists/{id}`). It carries every file's exact content,
-/// unlike `gh gist view --raw`, which appends a `\n` to a file that lacks one (issue #471).
+/// Plan for one gist's REST record (`GET /gists/{id}`), read for each file's `raw_url`. The
+/// record's `content` is not the file's text: `gh api` prints control-character escapes in
+/// caret notation (issue #584), and `gh gist view --raw` appends a `\n` to a file that lacks
+/// one (issue #471). The `raw_url` is pinned to the current revision and serves exact bytes.
 pub fn gist_get_plan(gist_id: &str) -> CommandPlan {
     CommandPlan {
         program: "gh".into(),
@@ -51,34 +53,17 @@ pub fn gist_get_plan(gist_id: &str) -> CommandPlan {
     }
 }
 
-/// One file's content in a `GET /gists/{id}` record: the exact text, or — when the API
-/// truncated it — the `raw_url` that serves it whole.
-#[derive(Debug, PartialEq, Eq)]
-enum GistFileBody {
-    Text(String),
-    Truncated { raw_url: String },
-}
-
-fn gist_file_body(raw: &str, filename: &str) -> Result<GistFileBody> {
+fn gist_file_raw_url(raw: &str, filename: &str) -> Result<String> {
     let gist: serde_json::Value = serde_json::from_str(raw).context("parse gist JSON")?;
     let file = gist
         .get("files")
         .and_then(|files| files.get(filename))
         .with_context(|| format!("gist has no file named {filename}"))?;
-    if file.get("truncated").and_then(|t| t.as_bool()) == Some(true) {
-        let raw_url = file
-            .get("raw_url")
-            .and_then(|u| u.as_str())
-            .with_context(|| format!("{filename} is truncated and has no raw_url"))?;
-        return Ok(GistFileBody::Truncated {
-            raw_url: raw_url.to_string(),
-        });
-    }
-    let content = file
-        .get("content")
-        .and_then(|c| c.as_str())
-        .with_context(|| format!("{filename} has no content"))?;
-    Ok(GistFileBody::Text(content.to_string()))
+    file.get("raw_url")
+        .and_then(|u| u.as_str())
+        .filter(|u| !u.is_empty())
+        .map(str::to_string)
+        .with_context(|| format!("{filename} has no raw_url"))
 }
 
 pub fn parse_gist_list_json(raw: &str) -> Result<Vec<GistFile>> {
@@ -168,11 +153,10 @@ pub fn fetch_gist_file_content(
     filename: &str,
     raw_url: Option<&str>,
 ) -> Result<String> {
-    let body =
-        run_command(runner, &gist_get_plan(gist_id)).and_then(|raw| gist_file_body(&raw, filename));
-    match body {
-        Ok(GistFileBody::Text(content)) => Ok(content),
-        Ok(GistFileBody::Truncated { raw_url }) => fetch_raw_text(runner, &raw_url),
+    let fresh = run_command(runner, &gist_get_plan(gist_id))
+        .and_then(|raw| gist_file_raw_url(&raw, filename));
+    match fresh {
+        Ok(url) => fetch_raw_text(runner, &url),
         Err(primary) => {
             if let Some(url) = raw_url.filter(|u| !u.is_empty()) {
                 fetch_raw_text(runner, url)
@@ -282,19 +266,46 @@ mod tests {
         crate::actions::CommandOutput::ok(stdout)
     }
 
-    /// Issue #471: the file's exact text comes from the gist record, so a file without a final
-    /// newline does not gain one.
+    /// Issue #584: `gh api` prints control-character escapes in caret notation, so the
+    /// record's `content` is not the file's text; its `raw_url` serves the exact bytes.
+    #[test]
+    fn fetch_gist_file_content_reads_the_exact_text_from_the_record_raw_url() {
+        use crate::actions::test_support::SeqRunner;
+
+        let url = "https://gist.githubusercontent.com/u/id/raw/rev/keys.json";
+        let runner = SeqRunner::new(vec![
+            ok(&format!(
+                r#"{{"files":{{"keys.json":{{"content":"send:\\^[b","truncated":false,"raw_url":"{url}"}}}}}}"#
+            )),
+            ok(r"send:\u001bb"),
+        ]);
+
+        let content = fetch_gist_file_content(&runner, "id", "keys.json", None).unwrap();
+        assert_eq!(content, r"send:\u001bb");
+        assert_eq!(
+            runner.calls(),
+            vec![
+                gist_get_plan("id"),
+                crate::actions::test_support::raw_get(url)
+            ]
+        );
+    }
+
+    /// Issue #471: the file's exact text comes from the gist record's `raw_url`, so a file
+    /// without a final newline does not gain one.
     #[test]
     fn fetch_gist_file_content_keeps_a_missing_final_newline() {
         use crate::actions::test_support::SeqRunner;
 
-        let runner = SeqRunner::new(vec![ok(
-            r#"{"files":{"a.txt":{"content":"no newline","truncated":false},"b.txt":{"content":"x\n"}}}"#,
-        )]);
+        let runner = SeqRunner::new(vec![
+            ok(
+                r#"{"files":{"a.txt":{"content":"no newline","truncated":false,"raw_url":"https://r/a.txt"},"b.txt":{"content":"x\n"}}}"#,
+            ),
+            ok("no newline"),
+        ]);
 
         let content = fetch_gist_file_content(&runner, "id", "a.txt", None).unwrap();
         assert_eq!(content, "no newline");
-        assert_eq!(runner.calls(), vec![gist_get_plan("id")]);
     }
 
     #[test]
