@@ -82,9 +82,10 @@ fn fetch_revision_file_via_raw_url(
     fetch_raw_text(runner, url).map(RevisionFileContent::Present)
 }
 
-/// Fetch one file at a gist revision SHA. Uses the revision API when it works; on HTTP
-/// failures or truncated payloads, falls back to the revision `raw_url` or the canonical
-/// `gist.githubusercontent.com/.../raw/{sha}/{file}` URL.
+/// Fetch one file at a gist revision SHA. The revision API names the file and its `raw_url`;
+/// the text always comes from that URL, or the canonical
+/// `gist.githubusercontent.com/.../raw/{sha}/{file}` one, because `gh api` prints
+/// control-character escapes in caret notation (issue #584).
 pub fn fetch_revision_file(
     runner: &dyn CommandRunner,
     gist_id: &str,
@@ -97,21 +98,15 @@ pub fn fetch_revision_file(
         Ok(raw) => {
             let root: serde_json::Value =
                 serde_json::from_str(&raw).context("parse gh gist revision JSON")?;
-            let Some(files) = root.get("files").and_then(|f| f.as_object()) else {
+            let Some(entry) = root
+                .get("files")
+                .and_then(|f| f.as_object())
+                .and_then(|files| revision_file_entry(files, filename))
+            else {
                 return Ok(RevisionFileContent::Absent);
             };
-            let Some(entry) = revision_file_entry(files, filename) else {
-                return Ok(RevisionFileContent::Absent);
-            };
-            match classify_revision_file(entry)? {
-                RevisionFileContent::Present(content) => Ok(RevisionFileContent::Present(content)),
-                RevisionFileContent::Truncated => revision_entry_raw_url(entry)
-                    .map(|url| fetch_revision_file_via_raw_url(runner, &url))
-                    .unwrap_or_else(|| fetch_revision_file_via_raw_url(runner, &constructed)),
-                RevisionFileContent::Absent => revision_entry_raw_url(entry)
-                    .map(|url| fetch_revision_file_via_raw_url(runner, &url))
-                    .unwrap_or(Ok(RevisionFileContent::Absent)),
-            }
+            let url = revision_entry_raw_url(entry).unwrap_or(constructed);
+            fetch_revision_file_via_raw_url(runner, &url)
         }
         Err(api_err) => fetch_revision_file_via_raw_url(runner, &constructed).with_context(|| {
             format!("revision API failed ({api_err}); raw URL fallback also failed")
@@ -128,9 +123,6 @@ pub fn fetch_revision_file_text(
 ) -> Result<String> {
     match fetch_revision_file(runner, gist_id, version, filename, owner_login)? {
         RevisionFileContent::Present(content) => Ok(content),
-        RevisionFileContent::Truncated => {
-            bail!("file too large for API preview (>1 MB)")
-        }
         RevisionFileContent::Absent => bail!("{filename} not present in this revision"),
     }
 }
@@ -144,7 +136,6 @@ pub fn fetch_revision_file_text_optional(
 ) -> Result<String> {
     match fetch_revision_file(runner, gist_id, version, filename, owner_login)? {
         RevisionFileContent::Present(content) => Ok(content),
-        RevisionFileContent::Truncated => bail!("file too large for API preview (>1 MB)"),
         RevisionFileContent::Absent => Ok(String::new()),
     }
 }
@@ -152,7 +143,6 @@ pub fn fetch_revision_file_text_optional(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RevisionFileContent {
     Present(String),
-    Truncated,
     Absent,
 }
 
@@ -199,16 +189,6 @@ pub fn parse_gist_commits_json(raw: &str) -> Result<Vec<GistRevision>> {
         .collect())
 }
 
-fn classify_revision_file(entry: &serde_json::Value) -> Result<RevisionFileContent> {
-    if entry.get("truncated").and_then(|t| t.as_bool()) == Some(true) {
-        return Ok(RevisionFileContent::Truncated);
-    }
-    match entry.get("content").and_then(|c| c.as_str()) {
-        Some(content) => Ok(RevisionFileContent::Present(content.to_string())),
-        None => Ok(RevisionFileContent::Absent),
-    }
-}
-
 /// JSON body for restoring a single file from an old gist revision via `PATCH /gists/{id}`.
 pub fn restore_revision_json(filename: &str, content: &str) -> String {
     serde_json::json!({
@@ -250,19 +230,12 @@ mod tests {
         assert_eq!(revisions[1].committed_at, "2026-06-01T08:00:00Z");
     }
 
-    /// The one live way to read a revision's file (#513): a present file, a truncated one
-    /// with no `raw_url` fetched whole from the canonical URL, and a missing one.
+    /// The one live way to read a revision's file (#513): an entry with no `raw_url` is
+    /// fetched whole from the canonical URL, and a file the revision lacks is absent.
     #[test]
-    fn fetch_revision_file_reads_present_truncated_and_missing() {
+    fn fetch_revision_file_reads_from_the_canonical_url_or_reports_absent() {
         use crate::actions::test_support::{raw_get, SeqRunner};
         use crate::actions::CommandOutput;
-
-        let raw = include_str!("../../tests/fixtures/gh/gist-revision.json");
-        let runner = SeqRunner::new(vec![CommandOutput::ok(raw)]);
-        match fetch_revision_file(&runner, "g1", "v1", "settings.json", "alice").unwrap() {
-            RevisionFileContent::Present(content) => assert!(content.contains("\"old\": true")),
-            other => panic!("expected Present, got {other:?}"),
-        }
 
         let truncated = r#"{"files":{"a.txt":{"filename":"a.txt","truncated":true}}}"#;
         let runner = SeqRunner::new(vec![
@@ -283,6 +256,28 @@ mod tests {
             fetch_revision_file(&runner, "g1", "v1", "missing.txt", "alice").unwrap(),
             RevisionFileContent::Absent
         );
+    }
+
+    /// Issue #584: a revision's file text comes from its `raw_url`, not the `content` that
+    /// `gh api` printed with control-character escapes in caret notation.
+    #[test]
+    fn fetch_revision_file_reads_the_exact_text_from_the_entry_raw_url() {
+        use crate::actions::test_support::{raw_get, SeqRunner};
+        use crate::actions::CommandOutput;
+
+        let url = "https://gist.githubusercontent.com/alice/g1/raw/v1/keys.json";
+        let runner = SeqRunner::new(vec![
+            CommandOutput::ok(format!(
+                r#"{{"files":{{"keys.json":{{"filename":"keys.json","content":"send:\\^[b","truncated":false,"raw_url":"{url}"}}}}}}"#
+            )),
+            CommandOutput::ok(r"send:\u001bb"),
+        ]);
+
+        assert_eq!(
+            fetch_revision_file(&runner, "g1", "v1", "keys.json", "alice").unwrap(),
+            RevisionFileContent::Present(r"send:\u001bb".into())
+        );
+        assert_eq!(runner.calls()[1], raw_get(url));
     }
 
     #[test]

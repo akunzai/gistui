@@ -447,6 +447,24 @@ mod tests {
             .to_string()
     }
 
+    /// A revision record naming `filename`, then its raw body: the text is read from the
+    /// record's `raw_url`, not its `content` (issue #584).
+    fn revision(filename: &str, content: &str) -> Vec<CommandOutput> {
+        let record = serde_json::json!({ "files": { filename: {
+            "filename": filename, "content": "(not read)", "raw_url": RAW_URL
+        } } });
+        vec![
+            CommandOutput::ok(record.to_string()),
+            CommandOutput::ok(content),
+        ]
+    }
+
+    const RAW_URL: &str = "https://gist.githubusercontent.com/alice/g1/raw/rev/a.txt";
+
+    fn raw_get() -> crate::actions::CommandPlan {
+        crate::actions::test_support::raw_get(RAW_URL)
+    }
+
     fn revisions_screen(gist_id: &str) -> AppState {
         let mut state = state_with_gists();
         state.screen = Screen::Revisions(Box::new(RevisionState {
@@ -585,10 +603,7 @@ mod tests {
     fn adjacent_diff_fetches_the_child_then_its_parent_and_enters_diff() {
         let mut state = revisions_screen("g1");
         let e = entry(&state);
-        let runner = scripted(vec![
-            CommandOutput::ok(revision_json("a.txt", "new\n")),
-            CommandOutput::ok(revision_json("a.txt", "old\n")),
-        ]);
+        let runner = scripted([revision("a.txt", "new\n"), revision("a.txt", "old\n")].concat());
 
         run(
             &mut state,
@@ -607,7 +622,9 @@ mod tests {
             runner.calls(),
             vec![
                 crate::gh::gist_revision_plan("g1", "v2"),
+                raw_get(),
                 crate::gh::gist_revision_plan("g1", "v1"),
+                raw_get(),
             ],
             "selected child first, then its parent"
         );
@@ -621,7 +638,7 @@ mod tests {
     fn the_initial_revision_compares_against_empty_content() {
         let mut state = revisions_screen("g1");
         let e = entry(&state);
-        let runner = scripted(vec![CommandOutput::ok(revision_json("a.txt", "first\n"))]);
+        let runner = scripted([revision("a.txt", "first\n")].concat());
 
         run(
             &mut state,
@@ -638,7 +655,7 @@ mod tests {
 
         assert_eq!(
             runner.calls(),
-            vec![crate::gh::gist_revision_plan("g1", "v1")],
+            vec![crate::gh::gist_revision_plan("g1", "v1"), raw_get()],
             "no parent version means no second fetch"
         );
         let diff = state.diff().expect("Screen::Diff");
@@ -652,12 +669,12 @@ mod tests {
         for absent_child in [true, false] {
             let mut state = revisions_screen("g1");
             let e = entry(&state);
-            let present = CommandOutput::ok(revision_json("a.txt", "body\n"));
-            let missing = CommandOutput::ok(revision_json("other.txt", "unrelated\n"));
+            let present = revision("a.txt", "body\n");
+            let missing = vec![CommandOutput::ok(revision_json("other.txt", "unrelated\n"))];
             let runner = if absent_child {
-                scripted(vec![missing, present])
+                scripted([missing, present].concat())
             } else {
-                scripted(vec![present, missing])
+                scripted([present, missing].concat())
             };
 
             run(
@@ -690,7 +707,7 @@ mod tests {
     #[test]
     fn the_size_gate_applies_to_every_side_of_every_two_content_workflow() {
         let big = "x".repeat(crate::domain::MAX_TEXT_FILE_BYTES as usize + 1);
-        let small = revision_json("a.txt", "small\n");
+        let small = revision("a.txt", "small\n");
 
         // (label, scripted outputs, request builder) — one case per fetched buffer.
         #[allow(clippy::type_complexity)]
@@ -699,24 +716,19 @@ mod tests {
             Vec<CommandOutput>,
             fn(DeferredEntry) -> RevisionRequest,
         )> = vec![
-            (
-                "adjacent child",
-                vec![CommandOutput::ok(revision_json("a.txt", &big))],
-                |entry| RevisionRequest::DiffAdjacent {
+            ("adjacent child", revision("a.txt", &big), |entry| {
+                RevisionRequest::DiffAdjacent {
                     entry,
                     target: target(),
                     child_version: "v2".into(),
                     parent_version: Some("v1".into()),
                     old_label: "revision v1".into(),
                     new_label: "revision v2".into(),
-                },
-            ),
+                }
+            }),
             (
                 "adjacent parent",
-                vec![
-                    CommandOutput::ok(small.clone()),
-                    CommandOutput::ok(revision_json("a.txt", &big)),
-                ],
+                [small.clone(), revision("a.txt", &big)].concat(),
                 |entry| RevisionRequest::DiffAdjacent {
                     entry,
                     target: target(),
@@ -728,7 +740,7 @@ mod tests {
             ),
             (
                 "selected-versus-current historical",
-                vec![CommandOutput::ok(revision_json("a.txt", &big))],
+                revision("a.txt", &big),
                 |entry| RevisionRequest::DiffAgainstCurrent {
                     entry,
                     target: target(),
@@ -739,10 +751,7 @@ mod tests {
             ),
             (
                 "selected-versus-current current",
-                vec![
-                    CommandOutput::ok(small.clone()),
-                    CommandOutput::ok(revision_json("a.txt", &big)),
-                ],
+                [small.clone(), revision("a.txt", &big)].concat(),
                 |entry| RevisionRequest::DiffAgainstCurrent {
                     entry,
                     target: target(),
@@ -753,7 +762,7 @@ mod tests {
             ),
             (
                 "restore-preview historical",
-                vec![CommandOutput::ok(revision_json("a.txt", &big))],
+                revision("a.txt", &big),
                 |entry| RevisionRequest::PreviewRestore {
                     entry,
                     target: target(),
@@ -763,10 +772,7 @@ mod tests {
             ),
             (
                 "restore-preview current",
-                vec![
-                    CommandOutput::ok(small),
-                    CommandOutput::ok(revision_json("a.txt", &big)),
-                ],
+                [small, revision("a.txt", &big)].concat(),
                 |entry| RevisionRequest::PreviewRestore {
                     entry,
                     target: target(),
@@ -800,10 +806,8 @@ mod tests {
     fn selected_versus_current_fetches_history_first_then_current_content() {
         let mut state = revisions_screen("g1");
         let e = entry(&state);
-        let runner = scripted(vec![
-            CommandOutput::ok(revision_json("a.txt", "old\n")),
-            CommandOutput::ok(revision_json("a.txt", "current\n")),
-        ]);
+        let runner =
+            scripted([revision("a.txt", "old\n"), revision("a.txt", "current\n")].concat());
 
         run(
             &mut state,
@@ -821,7 +825,9 @@ mod tests {
             runner.calls(),
             vec![
                 crate::gh::gist_revision_plan("g1", "v1"),
+                raw_get(),
                 crate::gh::gist_get_plan("g1"),
+                raw_get(),
             ]
         );
         let diff = state.diff().expect("Screen::Diff");
@@ -906,11 +912,14 @@ mod tests {
     fn a_failed_revision_api_falls_back_to_the_canonical_raw_url() {
         let mut state = revisions_screen("g1");
         let e = entry(&state);
-        let runner = scripted(vec![
-            CommandOutput::err("HTTP 502"),
-            CommandOutput::ok("old\n"),
-            CommandOutput::ok(revision_json("a.txt", "current\n")),
-        ]);
+        let runner = scripted(
+            [
+                vec![CommandOutput::err("HTTP 502")],
+                vec![CommandOutput::ok("old\n")],
+                revision("a.txt", "current\n"),
+            ]
+            .concat(),
+        );
 
         run(
             &mut state,
@@ -938,10 +947,8 @@ mod tests {
     fn a_superseded_diff_result_is_dropped() {
         let mut state = revisions_screen("g1");
         let e = entry(&state);
-        let runner = scripted(vec![
-            CommandOutput::ok(revision_json("a.txt", "old\n")),
-            CommandOutput::ok(revision_json("a.txt", "current\n")),
-        ]);
+        let runner =
+            scripted([revision("a.txt", "old\n"), revision("a.txt", "current\n")].concat());
         let mut jobs = Jobs::inline(&GistCatalog::default(), runner.clone());
 
         dispatch(
@@ -970,10 +977,7 @@ mod tests {
     fn an_identical_restore_preview_reports_that_nothing_needs_restoring() {
         let mut state = revisions_screen("g1");
         let e = entry(&state);
-        let runner = scripted(vec![
-            CommandOutput::ok(revision_json("a.txt", "same\n")),
-            CommandOutput::ok(revision_json("a.txt", "same\n")),
-        ]);
+        let runner = scripted([revision("a.txt", "same\n"), revision("a.txt", "same\n")].concat());
 
         let flow = run(
             &mut state,
@@ -1001,10 +1005,8 @@ mod tests {
     fn a_changed_restore_preview_enters_confirm_with_the_historical_content() {
         let mut state = revisions_screen("g1");
         let e = entry(&state);
-        let runner = scripted(vec![
-            CommandOutput::ok(revision_json("a.txt", "old\n")),
-            CommandOutput::ok(revision_json("a.txt", "current\n")),
-        ]);
+        let runner =
+            scripted([revision("a.txt", "old\n"), revision("a.txt", "current\n")].concat());
 
         run(
             &mut state,
@@ -1031,10 +1033,11 @@ mod tests {
                 CommandOutput::err("HTTP 500"),
                 CommandOutput::err("HTTP 500"),
             ],
-            vec![
-                CommandOutput::ok(revision_json("a.txt", "old\n")),
-                CommandOutput::err("gist view failed"),
-            ],
+            [
+                revision("a.txt", "old\n"),
+                vec![CommandOutput::err("gist view failed")],
+            ]
+            .concat(),
         ] {
             let mut state = revisions_screen("g1");
             let e = entry(&state);
@@ -1332,10 +1335,8 @@ mod tests {
     ) -> std::result::Result<(), String> {
         let mut state = revisions_screen("g1");
         let e = entry(&state);
-        let runner = scripted(vec![
-            CommandOutput::ok(revision_json("a.txt", "old\n")),
-            CommandOutput::ok(revision_json("a.txt", "current\n")),
-        ]);
+        let runner =
+            scripted([revision("a.txt", "old\n"), revision("a.txt", "current\n")].concat());
         let mut jobs = Jobs::inline(&GistCatalog::default(), runner.clone());
         let request = RevisionRequest::DiffAgainstCurrent {
             entry: e,
@@ -1351,7 +1352,7 @@ mod tests {
         dispatch(&mut jobs, &mut state, request);
         jobs.absorb(&mut state, &None).expect("absorb");
 
-        assert_eq!(runner.calls()[1], crate::gh::gist_get_plan("g1"));
+        assert_eq!(runner.calls()[2], crate::gh::gist_get_plan("g1"));
         Ok(())
     }
 
