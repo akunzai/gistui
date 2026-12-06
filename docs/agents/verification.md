@@ -26,6 +26,10 @@ available, through the herdr section below. `mise run run` belongs to a person a
 | One test | `cargo test <name_filter>` |
 | Demo media | `mise run demo` (see [`docs/demo.md`](../demo.md)) |
 
+**A flaky test gets its cause fixed.** A sleep, a retry until green, or a
+skip only hides it. Where the cause cannot be found, delete the test and say
+why in the request, so the gap is on the record rather than in the suite.
+
 The gate's four steps live in `mise.toml`; `mise tasks` lists them.
 
 <!-- drift:file mise.toml -->
