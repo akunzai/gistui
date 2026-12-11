@@ -148,6 +148,42 @@ impl AppState {
         let gist = gists.into_iter().nth(self.gist_cursor.index);
         (local, gist)
     }
+
+    /// Run `change`, which may re-rank the panes, then put each cursor back on the row it
+    /// selected before. The hscroll stays: it belongs to that row. The anchor pane is
+    /// restored first, because its selection drives the other pane's order.
+    pub(crate) fn keeping_list_selection(&mut self, change: impl FnOnce(&mut Self)) {
+        let (local, gist) = self.selected_pair();
+        change(self);
+        let restore_local = |state: &mut Self| {
+            let Some(local) = &local else { return };
+            if let Some(index) = state
+                .visible_locals()
+                .iter()
+                .position(|r| r.candidate.path == local.path)
+            {
+                state.local_cursor.index = index;
+            }
+        };
+        let restore_gist = |state: &mut Self| {
+            let Some(gist) = &gist else { return };
+            if let Some(index) = state.ranked_gists().iter().position(|r| {
+                r.file.gist_id == gist.file.gist_id && r.file.filename == gist.file.filename
+            }) {
+                state.gist_cursor.index = index;
+            }
+        };
+        match self.anchor {
+            FocusPane::Local => {
+                restore_local(self);
+                restore_gist(self);
+            }
+            FocusPane::Gist => {
+                restore_gist(self);
+                restore_local(self);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
