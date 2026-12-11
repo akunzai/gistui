@@ -289,9 +289,12 @@ fn apply_pin_sync(
 /// Project a completed persistence operation onto `AppState`. Both fields travel together
 /// because "what was just read" is the correct value for both, even after a hand edit.
 /// [`pin_paths`] and [`apply_unpin`] share this same projection for pin / unpin.
+/// A pin outranks every match, so the panes re-rank: the highlight follows its row.
 pub(super) fn apply_pin_change(state: &mut AppState, change: crate::config_store::PinChange) {
-    state.pinned = change.pinned;
-    state.skip_dirs = change.skip_dirs;
+    state.keeping_list_selection(|state| {
+        state.pinned = change.pinned;
+        state.skip_dirs = change.skip_dirs;
+    });
     state.mark_pin_sync_cache_dirty();
 }
 
@@ -577,5 +580,39 @@ mod tests {
         assert_eq!(state.pinned, vec![mapping]);
         assert_eq!(state.skip_dirs, vec!["node_modules".to_string()]);
         assert!(state.pin_sync_cache_dirty);
+    }
+
+    /// Pinning re-ranks the other pane and lifts the pair to the top; the highlight must go
+    /// with it, and come back down with it on unpin, keeping that row's hscroll.
+    #[test]
+    fn pin_and_unpin_keep_the_highlight_on_the_same_row() {
+        let mut state = crate::tui::test_support::list_state_with_matches();
+        state.anchor = crate::tui::FocusPane::Local;
+        state.gist_cursor = crate::tui::ListCursor {
+            index: 1,
+            hscroll: 2,
+        };
+        assert_eq!(state.selected_gist().unwrap().file.filename, "zzz.txt");
+
+        apply_pin_change(
+            &mut state,
+            change(vec![PinnedMapping::fixture(
+                "/cwd/settings.json",
+                "b",
+                "zzz.txt",
+            )]),
+        );
+        assert_eq!(
+            state.gist_cursor,
+            crate::tui::ListCursor {
+                index: 0,
+                hscroll: 2
+            }
+        );
+        assert_eq!(state.selected_gist().unwrap().file.filename, "zzz.txt");
+
+        apply_pin_change(&mut state, change(Vec::new()));
+        assert_eq!(state.gist_cursor.index, 1);
+        assert_eq!(state.selected_gist().unwrap().file.filename, "zzz.txt");
     }
 }
