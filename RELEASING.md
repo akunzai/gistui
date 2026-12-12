@@ -42,7 +42,8 @@ are kept out of the published tarball); `cargo publish --dry-run` validates the 
 
 ## Cutting a release
 
-1. On a `release/X.Y.Z` branch, bump `version` in `Cargo.toml` and refresh `Cargo.lock`
+1. On a `release/X.Y.Z` branch, bump `version` in `Cargo.toml` (skip when a feature PR
+   already set it to X.Y.Z) and refresh `Cargo.lock`
    with `cargo build` (`--locked` refuses the version change). Validate the tarball with
    `cargo publish --dry-run --allow-dirty` before committing, or without `--allow-dirty` after.
 2. Review merged PR titles and category labels, and identify user-visible direct commits

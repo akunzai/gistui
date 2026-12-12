@@ -1,11 +1,12 @@
 name: Milestone
 
-# Every PR names the release it targets (docs/agents/change-gates.md).
+# Every PR names the release it targets and carries exactly one release-note
+# label (docs/agents/conventions.md, .github/release.yml).
 # Contributors without triage access cannot set a milestone, so this check is
 # the maintainer's reminder: assigning one re-runs it via `milestoned`.
 on:
   pull_request:
-    types: [opened, reopened, synchronize, edited, milestoned, demilestoned]
+    types: [opened, reopened, synchronize, edited, milestoned, demilestoned, labeled, unlabeled]
 
 # Opening a PR with a milestone fires `opened` and `milestoned` together, and
 # either run may finish last, so each asks the API for the current milestone
@@ -33,3 +34,19 @@ jobs:
             exit 1
           fi
           echo "Milestone: $MILESTONE"
+
+  release-label:
+    name: Require one release-note label
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the PR has exactly one category label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        # Keep this list in step with the categories in .github/release.yml.
+        run: |
+          COUNT="$(gh pr view "$PR_URL" --json labels --jq '[.labels[].name | select(IN("enhancement", "bug", "documentation", "dependencies", "skip-changelog"))] | length')"
+          if [ "$COUNT" != 1 ]; then
+            echo "::error::Need exactly one of enhancement, bug, documentation, dependencies, skip-changelog (found $COUNT)."
+            exit 1
+          fi
