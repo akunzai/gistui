@@ -14,7 +14,7 @@
 //!   both sides or both selections.
 //! - [`AppState::selected_local`] / [`AppState::selected_gist`] use the single-side paths.
 
-use crate::domain::{GistFile, LocalCandidate};
+use crate::domain::{GistCatalog, GistFile, LocalCandidate};
 use crate::ranking::{
     rank_gist_files, rank_local_files, unranked_gist, unranked_local, RankedGistFile, RankedLocal,
 };
@@ -149,6 +149,25 @@ impl AppState {
         (local, gist)
     }
 
+    /// Swap in a refreshed catalog without moving either gist selection off its gist.
+    /// A refresh can reorder rows — `gh` lists, and the Gist manager sorts, a just-synced
+    /// gist first — so an index kept as-is would highlight another gist. A gist the
+    /// refresh no longer returns leaves its cursor where it was, clamped to the new length.
+    pub(crate) fn replace_gist_catalog(&mut self, catalog: GistCatalog) {
+        let group_id = self
+            .gist_manager()
+            .and_then(|_| self.selected_group())
+            .map(|g| g.id);
+        self.keeping_list_selection(|state| state.gist_catalog = catalog);
+        let groups = self.visible_gist_groups();
+        if let Some(gm) = self.gist_manager_mut() {
+            match group_id.and_then(|id| groups.iter().position(|g| g.id == id)) {
+                Some(index) => gm.cursor.index = index,
+                None => gm.cursor.clamp_len(groups.len()),
+            }
+        }
+    }
+
     /// Run `change`, which may re-rank the panes, then put each cursor back on the row it
     /// selected before. The hscroll stays: it belongs to that row. The anchor pane is
     /// restored first, because its selection drives the other pane's order.
@@ -192,6 +211,28 @@ mod tests {
     use crate::tui::*;
     use crossterm::event::KeyCode;
     use std::path::PathBuf;
+
+    /// A refresh after a sync returns the synced gist first (`gh` lists by update time),
+    /// so the cursor has to follow the gist it was on, not keep its row number.
+    #[test]
+    fn replacing_the_catalog_keeps_the_gist_pane_on_the_same_gist() {
+        let mut state = crate::tui::test_support::state_with_two_gists();
+        state.anchor = FocusPane::Gist;
+        state.gist_cursor.select(1);
+        state.gist_cursor.hscroll = 3;
+        assert_eq!(state.selected_gist().unwrap().file.gist_id, "b");
+
+        let mut catalog = state.gist_catalog.clone();
+        catalog.owned.reverse();
+        state.replace_gist_catalog(catalog);
+
+        assert_eq!(state.selected_gist().unwrap().file.gist_id, "b");
+        assert_eq!(state.gist_cursor.index, 0);
+        assert_eq!(
+            state.gist_cursor.hscroll, 3,
+            "the offset belongs to the row"
+        );
+    }
 
     #[test]
     fn gist_ranking_follows_anchor_not_focus() {
