@@ -611,7 +611,7 @@ fn poll_channel<T>(slot: &mut Option<std::sync::mpsc::Receiver<T>>) -> Option<T>
 impl Jobs {
     fn on_gist_refresh_ready(&mut self, state: &mut AppState) {
         for update in self.gist_refresh.poll() {
-            state.gist_catalog = update.catalog;
+            state.replace_gist_catalog(update.catalog);
             if update.persist {
                 persist_gist_cache_from_state(state);
             }
@@ -624,10 +624,6 @@ impl Jobs {
                     // Snapping to the top is a selection change, so the offset the old
                     // row was scrolled to goes with it (issue #415).
                     state.gist_cursor.reset();
-                }
-                let count = state.visible_gist_groups().len();
-                if let Some(gm) = state.gist_manager_mut() {
-                    gm.cursor.clamp_len(count);
                 }
             }
         }

@@ -384,6 +384,39 @@ mod tests {
         ));
     }
 
+    /// The manager sorts by update time, so a refresh that lands after a sync moves the
+    /// synced gist to the top; the highlight has to move with it.
+    #[test]
+    fn a_catalog_refresh_keeps_the_manager_on_the_same_gist() {
+        let mut state = state_with_two_gists();
+        state.gist_catalog.owned[0].updated_at = "2026-01-02T00:00:00Z".into();
+        state.gist_catalog.owned[1].updated_at = "2026-01-01T00:00:00Z".into();
+        state.screen = Screen::Gists(Box::default());
+        gists_mut(&mut state).cursor.select(1);
+        assert_eq!(state.selected_group().unwrap().id, "b");
+
+        let mut catalog = state.gist_catalog.clone();
+        catalog.owned[1].updated_at = "2026-01-03T00:00:00Z".into();
+        state.replace_gist_catalog(catalog);
+
+        assert_eq!(state.selected_group().unwrap().id, "b");
+        assert_eq!(gists_ref(&state).cursor.index, 0);
+    }
+
+    /// A selected gist that the refresh no longer returns leaves the cursor clamped in place.
+    #[test]
+    fn a_catalog_refresh_clamps_the_manager_when_its_gist_is_gone() {
+        let mut state = state_with_two_gists();
+        state.screen = Screen::Gists(Box::default());
+        gists_mut(&mut state).cursor.select(1);
+
+        let mut catalog = state.gist_catalog.clone();
+        catalog.owned.truncate(1);
+        state.replace_gist_catalog(catalog);
+
+        assert_eq!(gists_ref(&state).cursor.index, 0);
+    }
+
     #[test]
     fn g_opens_gist_view_landing_on_the_selected_files_gist() {
         let mut state = state_with_two_gists();
