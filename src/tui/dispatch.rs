@@ -103,6 +103,7 @@ fn route_outcome(outcome: KeyOutcome, state: &mut AppState, jobs: &mut Jobs) -> 
         KeyOutcome::OpenRepoUrl { url } => {
             open_url(state, &url, "Opening GitHub repository in the browser…")
         }
+        KeyOutcome::OpenGistEditPage { url } => open_edit_page(jobs, state, url),
         KeyOutcome::CopyGistUrl { gist_id } => copy_gist_url_id(state, &gist_id),
         KeyOutcome::CopyPreviewContent => copy_preview_content(state),
         KeyOutcome::RefreshLocals => {
@@ -168,6 +169,29 @@ mod tests {
         assert_eq!(
             started.take(),
             vec![ActionJobSpec::gist_fetch("Loading preview…", file)]
+        );
+    }
+
+    /// Issue #614: the edit page opens as a job whose result comes back, so a missing
+    /// browser can be reported.
+    #[test]
+    fn the_edit_page_opens_as_a_reported_job() {
+        let mut state = initial_state();
+        let (mut jobs, started) = recording_jobs();
+        let url = "https://gist.github.com/me/g1/edit".to_string();
+
+        route_outcome(
+            KeyOutcome::OpenGistEditPage { url: url.clone() },
+            &mut state,
+            &mut jobs,
+        );
+
+        assert_eq!(
+            started.take(),
+            vec![ActionJobSpec::new(
+                ActionJobKind::OpenEditPage { url },
+                "Opening the edit page…",
+            )]
         );
     }
 

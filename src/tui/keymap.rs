@@ -211,13 +211,14 @@ const GISTS: &[Binding] = &[
     Binding::action("y", KeyCode::Char('y'), "Copy gist URL", Read).footer(4, "y", "copy URL"),
     Binding::action("H", KeyCode::Char('H'), "Revision history", Read).footer(5, "H", "revisions"),
     Binding::action("*", KeyCode::Char('*'), "Star / unstar gist", Write).footer(2, "*", "star"),
-    Binding::always("/", KeyCode::Char('/'), "Filter gists", Nav).footer(8, "/", "filter"),
+    Binding::always("/", KeyCode::Char('/'), "Filter gists", Nav).footer(9, "/", "filter"),
     Binding::always("s", KeyCode::Char('s'), "Cycle sort", Nav).footer(6, "s", "sort"),
     Binding::always("v", KeyCode::Char('v'), "Cycle visibility", Nav).footer(7, "v", "visibility"),
+    Binding::action("R", KeyCode::Char('R'), "Refresh gists", Read).footer(8, "R", "refresh"),
     Binding::always("q", KeyCode::Char('q'), "Back to list", Nav),
     Binding::always("?", KeyCode::Char('?'), "Help", Nav),
     Binding::nav("↑↓", "Move the selection").footer(0, "↑↓", "move"),
-    Binding::nav("Esc/q", "Leave the screen").footer(9, "Esc/q", "back"),
+    Binding::nav("Esc/q", "Leave the screen").footer(10, "Esc/q", "back"),
 ];
 
 const PINS: &[Binding] = &[
@@ -243,7 +244,9 @@ const DETAIL: &[Binding] = &[
     Binding::action("c", KeyCode::Char('c'), "Compact revisions", Nav),
     Binding::action("*", KeyCode::Char('*'), "Star / unstar gist", Write),
     Binding::action("F", KeyCode::Char('F'), "Fork gist", Write),
+    Binding::action("V", KeyCode::Char('V'), "Make public (browser)", Write),
     Binding::action("X", KeyCode::Char('X'), "Delete gist", Destructive),
+    Binding::action("R", KeyCode::Char('R'), "Refresh gists", Read),
     Binding::always("Tab", KeyCode::Tab, "Switch Files / Comments", Nav),
     Binding::action("m", KeyCode::Char('m'), "Load older comments", Read),
     Binding::always("q", KeyCode::Char('q'), "Back to Gist manager", Nav),
@@ -377,7 +380,7 @@ mod tests {
         );
         assert_eq!(
             footer_hints(&Screen::Gists(Box::default())),
-            "↑↓ move  ·  Enter detail  ·  * star  ·  o browser  ·  y copy URL  ·  H revisions  ·  s sort  ·  v visibility  ·  / filter  ·  Esc/q back"
+            "↑↓ move  ·  Enter detail  ·  * star  ·  o browser  ·  y copy URL  ·  H revisions  ·  s sort  ·  v visibility  ·  R refresh  ·  / filter  ·  Esc/q back"
         );
         assert_eq!(
             footer_hints(&Screen::Pins(Box::default())),
@@ -544,8 +547,9 @@ mod docs_tests {
             .iter()
             .flat_map(binding_keys)
             .chain(GISTS.iter().flat_map(binding_keys))
-            // The Quick start's diff paragraph promises Diff keys (`R`).
+            // The Quick start promises Diff keys (`R`) and Gist detail keys (`V`).
             .chain(DIFF.iter().flat_map(binding_keys))
+            .chain(DETAIL.iter().flat_map(binding_keys))
             .collect();
         // Keys the README documents that belong to another screen or to the global set, none
         // of which the List, Gists, and Diff tables carry.

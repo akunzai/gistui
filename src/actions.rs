@@ -271,6 +271,13 @@ pub fn gist_web_url(gist_id: &str) -> String {
     format!("https://gist.github.com/{gist_id}")
 }
 
+/// A gist's web edit page, where GitHub offers the one visibility change it allows: secret
+/// to public. No API makes that change (issue #614). The path needs the owner;
+/// `/{gist_id}/edit` alone is a 404.
+pub fn gist_edit_url(owner: &str, gist_id: &str) -> String {
+    format!("https://gist.github.com/{owner}/{gist_id}/edit")
+}
+
 /// Clipboard-copy candidates for `os` (an `std::env::consts::OS` value), in
 /// priority order. Each reads the text to copy from stdin. Returns empty for
 /// platforms with no known tool, so callers can report a clear status.
@@ -409,6 +416,14 @@ mod tests {
     #[test]
     fn gist_web_url_builds_canonical_gist_link() {
         assert_eq!(gist_web_url("abc123"), "https://gist.github.com/abc123");
+    }
+
+    #[test]
+    fn gist_edit_url_names_the_owner() {
+        assert_eq!(
+            gist_edit_url("octocat", "abc123"),
+            "https://gist.github.com/octocat/abc123/edit"
+        );
     }
 
     #[test]

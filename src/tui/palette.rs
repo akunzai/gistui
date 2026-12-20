@@ -344,6 +344,7 @@ mod tests {
                 ("/", "Filter gists", true),
                 ("s", "Cycle sort", true),
                 ("v", "Cycle visibility", true),
+                ("R", "Refresh gists", true),
                 ("q", "Back to list", true),
                 ("?", "Help", true),
             ]
@@ -375,7 +376,9 @@ mod tests {
                 ("c", "Compact revisions", false),
                 ("*", "Star / unstar gist", false),
                 ("F", "Fork gist", false),
+                ("V", "Make public (browser)", false),
                 ("X", "Delete gist", false),
+                ("R", "Refresh gists", true),
                 ("Tab", "Switch Files / Comments", true),
                 ("m", "Load older comments", false),
                 ("q", "Back to Gist manager", true),
@@ -388,6 +391,8 @@ mod tests {
     fn detail_palette_items_enable_owned_actions_for_owned_previewable_gist() {
         let mut state = initial_state();
         state.gist_catalog.owned = vec![test_gist("g1", "a.txt")];
+        state.gist_catalog.user_login = Some("me".into());
+        state.gist_catalog.owned[0].owner_login = "me".into();
         state.screen = Screen::GistDetail(Box::new(DetailState {
             gist_id: Some("g1".into()),
             focus: DetailFocus::Files,
@@ -406,7 +411,10 @@ mod tests {
                 ("*", "Star / unstar gist", true),
                 // Owned gist: fork is disabled (can't fork your own gist).
                 ("F", "Fork gist", false),
+                // Owned secret gist with a known owner: its edit page can make it public.
+                ("V", "Make public (browser)", true),
                 ("X", "Delete gist", true),
+                ("R", "Refresh gists", true),
                 ("Tab", "Switch Files / Comments", true),
                 ("m", "Load older comments", false),
                 ("q", "Back to Gist manager", true),
