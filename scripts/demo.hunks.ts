@@ -3,7 +3,7 @@ import { defineVideo } from "tcut";
 import { join } from "node:path";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { createWorkspace, rootDir } from "./demo/session.ts";
+import { createWorkspace, rootDir, startRawServer } from "./demo/session.ts";
 
 const { castDir } = createWorkspace("gistui-hunks-recording-");
 const home = join(realpathSync(castDir), "home");
@@ -26,6 +26,7 @@ export default defineVideo(
     await t.hide(async () => {
       await t.run("cargo build");
       await t.run(`python3 ${quote(join(rootDir, "scripts/demo/hunk_fixture.py"))} ${quote(home)}`);
+      await startRawServer(home);
       await t.run(`export GISTUI_DEMO_HOME=${quote(home)}`);
       await t.run('export XDG_CONFIG_HOME="$GISTUI_DEMO_HOME/xdg"');
       await t.run('export XDG_CACHE_HOME="$GISTUI_DEMO_HOME/cache"');
