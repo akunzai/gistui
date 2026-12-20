@@ -754,7 +754,7 @@ dependencies = [
 
 [[package]]
 name = "gistui"
-version = "0.25.3"
+version = "0.26.0"
 dependencies = [
  "anyhow",
  "clap",

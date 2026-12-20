@@ -112,6 +112,7 @@ pub(super) fn enter_sync_diff(
                 local,
                 gist: crate::domain::GistFileRef::id_name("g1", filename),
             },
+            upload_orientation: false,
         },
         merge: None,
     })));

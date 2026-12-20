@@ -272,6 +272,7 @@ const DIFF: &[Binding] = &[
     Binding::action("z", KeyCode::Char('z'), "Undo staged hunk", Nav),
     Binding::action("d", KeyCode::Char('d'), "Download", Write),
     Binding::action("u", KeyCode::Char('u'), "Upload", Write),
+    Binding::action("R", KeyCode::Char('R'), "Reload both sides", Read),
     Binding::always("c", KeyCode::Char('c'), "Toggle full diff context", Nav),
     Binding::always("w", KeyCode::Char('w'), "Toggle line wrap", Nav),
     Binding::always("q", KeyCode::Char('q'), "Back", Nav),
@@ -543,9 +544,11 @@ mod docs_tests {
             .iter()
             .flat_map(binding_keys)
             .chain(GISTS.iter().flat_map(binding_keys))
+            // The Quick start's diff paragraph promises Diff keys (`R`).
+            .chain(DIFF.iter().flat_map(binding_keys))
             .collect();
-        // Keys the README documents that belong to another screen or to the global set, neither
-        // of which the List and Gists tables carry.
+        // Keys the README documents that belong to another screen or to the global set, none
+        // of which the List, Gists, and Diff tables carry.
         let elsewhere = [
             "C", "T", ";", "Ctrl+p", "?", "j", "k", "h", "l", "q", "Esc", "1", "2",
         ];

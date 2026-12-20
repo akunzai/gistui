@@ -69,6 +69,15 @@ impl DiffGeometry {
             .reveal(selected)
     }
 
+    /// The last row a scroll can rest on at the recorded dimensions.
+    pub(crate) fn last_row(&self) -> u16 {
+        self.geometry(self.dimensions.unwrap_or_default())
+            .rows
+            .len()
+            .saturating_sub(1)
+            .min(u16::MAX as usize) as u16
+    }
+
     pub(crate) fn navigate(&self, action: NavAction, position: Position) -> Position {
         self.geometry(self.dimensions.unwrap_or_default())
             .navigate(action, position)

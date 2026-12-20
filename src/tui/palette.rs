@@ -606,6 +606,7 @@ mod tests {
                 ("z", "Undo staged hunk", false),
                 ("d", "Download", true),
                 ("u", "Upload", true),
+                ("R", "Reload both sides", true),
                 ("c", "Toggle full diff context", true),
                 ("w", "Toggle line wrap", true),
                 ("q", "Back", true),
@@ -626,6 +627,8 @@ mod tests {
         let items = menu_items(&state);
         assert!(!enabled_for(&items, "Download"));
         assert!(!enabled_for(&items, "Upload"));
+        // An identical pair can still change on disk or on GitHub.
+        assert!(enabled_for(&items, "Reload both sides"));
         assert!(enabled_for(&items, "Toggle full diff context")); // unrelated to sync gating
     }
 
@@ -637,6 +640,7 @@ mod tests {
         let items = menu_items(&state);
         assert!(!enabled_for(&items, "Download"));
         assert!(!enabled_for(&items, "Upload"));
+        assert!(!enabled_for(&items, "Reload both sides"));
     }
 
     #[test]
