@@ -41,9 +41,10 @@ the keystrokes, so:
 
 | Piece | Role |
 |-------|------|
-| `fake-gh` | A stateful stand-in for `gh`. Implements only the commands gistui uses (`api /gists`, `api /gists/{id}/commits`, `api /gists/{id}/{version}`, `gist view/edit/create/delete`, `api PATCH`) over a JSON store, and mutates the store so uploads/downloads/deletes are reflected live. Revision history is read from a per-gist `commits` list in the store (a gist without one gets a single synthetic HEAD). Symlinked/copied to `gh` and put first on `PATH`. |
+| `fake-gh` | A stateful stand-in for `gh`. Implements only the commands gistui uses (`api /gists`, `api /gists/{id}/commits`, `api /gists/{id}/{version}`, `gist view/edit/create/delete`, `api PATCH`) over a JSON store, and mutates the store so uploads/downloads/deletes are reflected live. Revision history is read from a per-gist `commits` list in the store (a gist without one gets a single synthetic HEAD). Every file entry carries a `raw_url` (see `raw-server.py`). Copied to `gh` and put first on `PATH`. |
+| `raw-server.py` | A loopback HTTP server (`127.0.0.1`, OS-assigned port, written to `state/raw-port`) standing in for `gist.githubusercontent.com`. gistui reads a gist file's text from its `raw_url` in-process, not through `gh`, so without it every Diff fails with `<file> has no raw_url`. It serves the exact bytes of a file from the store at request time, at `/<user>/<gist_id>/raw/<blob sha>/<filename>`; the sha is the file's git blob sha (as gistui expects) and is looked up in the current files and every seeded revision. Exits if its `state/` directory disappears. |
 | `seed.py` | Writes the fake gist store + the local working-dir files into an isolated workspace. Content is crafted so a diff, an upload, and a download-overwrite are all meaningful. |
-| `session.ts` | The setup both recordings share: build, fake `gh` on `PATH`, seed, and `cd` into the workspace. Runs inside `t.hide`. |
+| `session.ts` | The setup both recordings share: build, fake `gh` on `PATH`, seed, start `raw-server.py` (spawned by the harness process, not the recorded shell, and killed when the recording ends), and `cd` into the workspace. Runs inside `t.hide`. |
 | `demo.video.ts` | The GIF: 100×30, drives the whole storyboard with keys and screen assertions (`t.wait`). |
 | `demo.stills.ts` | The project-page stills: 100×10, opens the two screens and captures them with `t.snapshot`. |
 

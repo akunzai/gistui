@@ -17,8 +17,11 @@ import os
 import pathlib
 import re
 import sys
+import urllib.parse
 
 STATE = pathlib.Path(os.environ["GISTUI_DEMO_HOME"]) / "state" / "gists.json"
+# Written by raw-server.py; gistui fetches file text from each file's `raw_url`.
+RAW_PORT = STATE.parent / "raw-port"
 DEMO_USER = "demo"
 
 # MIME hints so preview/diff syntax highlighting picks the right highlighter.
@@ -29,6 +32,32 @@ FILE_TYPES = {
     "tmux.conf": "text/plain",
     "notes.md": "text/markdown",
 }
+
+
+def blob_sha(content):
+    data = content.encode()
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def file_entry(gid, fn, content):
+    """Metadata for one file, with a `raw_url` on the loopback raw server.
+
+    The URL mirrors GitHub's (`/<user>/<gid>/raw/<blob sha>/<file>`). Without the
+    server's port file the `raw_url` is omitted, as before the server existed.
+    """
+    entry = {
+        "filename": fn,
+        "type": FILE_TYPES.get(fn, "text/plain"),
+    }
+    try:
+        port = RAW_PORT.read_text().strip()
+    except OSError:
+        return entry
+    quoted = urllib.parse.quote(fn)
+    entry["raw_url"] = (
+        f"http://127.0.0.1:{port}/{DEMO_USER}/{gid}/raw/{blob_sha(content)}/{quoted}"
+    )
+    return entry
 
 
 def load():
@@ -104,8 +133,7 @@ def gist_revision_row(gid, version):
         "url": f"https://api.github.com/gists/{gid}/{version}",
         "files": {
             fn: {
-                "filename": fn,
-                "type": FILE_TYPES.get(fn, "text/plain"),
+                **file_entry(gid, fn, content),
                 "truncated": False,
                 "content": content,
             }
@@ -131,10 +159,7 @@ def gist_api_row(gid, g, with_content=False):
         "owner": {"login": DEMO_USER},
         "forks": [{"id": f"{gid}_fork{i}"} for i in range(fork_n)],
         "files": {
-            fn: {
-                "filename": fn,
-                "type": FILE_TYPES.get(fn, "text/plain"),
-            }
+            fn: file_entry(gid, fn, g["files"][fn])
             for fn in g["files"]
         },
     }
