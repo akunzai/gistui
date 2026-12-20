@@ -99,11 +99,15 @@ fn route_outcome(outcome: KeyOutcome, state: &mut AppState, jobs: &mut Jobs) -> 
                 },
             );
         }
-        KeyOutcome::OpenBrowser { gist_id } => open_browser_gist(state, &gist_id),
-        KeyOutcome::OpenRepoUrl { url } => {
-            open_url(state, &url, "Opening GitHub repository in the browser…")
+        KeyOutcome::OpenBrowser { gist_id } => {
+            open_in_browser(jobs, state, BrowserTarget::Gist { gist_id })
         }
-        KeyOutcome::OpenGistEditPage { url } => open_edit_page(jobs, state, url),
+        KeyOutcome::OpenRepoUrl { url } => {
+            open_in_browser(jobs, state, BrowserTarget::Repo { url })
+        }
+        KeyOutcome::OpenGistEditPage { url } => {
+            open_in_browser(jobs, state, BrowserTarget::EditPage { url })
+        }
         KeyOutcome::CopyGistUrl { gist_id } => copy_gist_url_id(state, &gist_id),
         KeyOutcome::CopyPreviewContent => copy_preview_content(state),
         KeyOutcome::RefreshLocals => {
@@ -172,27 +176,44 @@ mod tests {
         );
     }
 
-    /// Issue #614: the edit page opens as a job whose result comes back, so a missing
-    /// browser can be reported.
+    /// Issues #614 and #615: every browser launch — `o`, the repo link, `V` — runs as a job
+    /// whose result comes back, so a missing browser can be reported.
     #[test]
-    fn the_edit_page_opens_as_a_reported_job() {
-        let mut state = initial_state();
-        let (mut jobs, started) = recording_jobs();
-        let url = "https://gist.github.com/me/g1/edit".to_string();
+    fn browser_launches_open_as_reported_jobs() {
+        let cases = [
+            (
+                KeyOutcome::OpenBrowser {
+                    gist_id: "g1".into(),
+                },
+                "https://gist.github.com/g1",
+            ),
+            (
+                KeyOutcome::OpenRepoUrl {
+                    url: "https://github.com/akunzai/gistui".into(),
+                },
+                "https://github.com/akunzai/gistui",
+            ),
+            (
+                KeyOutcome::OpenGistEditPage {
+                    url: "https://gist.github.com/me/g1/edit".into(),
+                },
+                "https://gist.github.com/me/g1/edit",
+            ),
+        ];
+        for (outcome, url) in cases {
+            let mut state = initial_state();
+            let (mut jobs, started) = recording_jobs();
 
-        route_outcome(
-            KeyOutcome::OpenGistEditPage { url: url.clone() },
-            &mut state,
-            &mut jobs,
-        );
+            route_outcome(outcome, &mut state, &mut jobs);
 
-        assert_eq!(
-            started.take(),
-            vec![ActionJobSpec::new(
-                ActionJobKind::OpenEditPage { url },
-                "Opening the edit page…",
-            )]
-        );
+            assert_eq!(
+                started.take(),
+                vec![ActionJobSpec::new(
+                    ActionJobKind::OpenBrowser { url: url.into() },
+                    "Opening the browser…",
+                )]
+            );
+        }
     }
 
     #[test]
