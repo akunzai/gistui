@@ -133,8 +133,8 @@ pub(super) enum ActionJobKind {
     /// Every Gist revision job. Its semantic identity is owned by the workflow module
     /// (`src/tui/gist_revision.rs`, issue #430), not spelled out again here.
     Revision(super::gist_revision::RevisionJobKind),
-    /// Open a gist's edit page and report whether a browser opener ran (issue #614).
-    OpenEditPage {
+    /// Open `url` in the browser and report whether the opener ran (issues #614, #615).
+    OpenBrowser {
         url: String,
     },
 }
@@ -150,7 +150,7 @@ impl ActionJobKind {
             Self::GistFetch(_)
             | Self::FetchComments { .. }
             | Self::AnalyzeCompact { .. }
-            | Self::OpenEditPage { .. } => false,
+            | Self::OpenBrowser { .. } => false,
         }
     }
 }
@@ -219,58 +219,64 @@ impl ActionSpawner for InlineActionSpawner {
     }
 }
 
-/// Builds the `--- local` / `+++ gist` diff header labels showing each side's filename and
-/// last-modified time, plus the gist's id.
-pub(super) fn open_browser_gist(state: &mut AppState, gist_id: &str) {
-    let plan = crate::actions::open_browser_command(gist_id);
-    // Fire-and-forget on a detached thread: `gh gist view --web` resolves the URL and shells
-    // out to the OS opener, which can stall the event loop for a perceptible window if run
-    // inline. A launch failure is rare and self-evident (no browser appears), so we report
-    // optimistically rather than thread the result back through a background outcome.
-    std::thread::spawn(move || {
-        let _ = crate::actions::execute_command(&plan);
-    });
-    state.set_status(format!("Opening gist {gist_id} in the browser…"));
+/// What a browser launch opens, and what the status says once the opener has run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum BrowserTarget {
+    /// A gist's page, through `gh gist view --web` (`o`).
+    Gist { gist_id: String },
+    /// The project's repository (the top bar's link).
+    Repo { url: String },
+    /// An owned secret gist's edit page, where GitHub makes it public (`V`, issue #614).
+    EditPage { url: String },
 }
 
-/// Open a gist's edit page, the only way GitHub makes a secret gist public (issue #614).
-/// Unlike [`open_url`], the opener's result comes back: with no browser to open (SSH, no
-/// `xdg-open`, a container) the page is the user's only route, so the status always names
-/// the URL and says when the opener failed. An opener can exit 0 without showing anything,
-/// which the URL in the status covers.
-pub(super) fn open_edit_page(jobs: &mut Jobs, state: &mut AppState, url: String) {
-    let plan = crate::actions::open_url_command(&url);
+impl BrowserTarget {
+    fn url(&self) -> String {
+        match self {
+            Self::Gist { gist_id } => crate::actions::gist_web_url(gist_id),
+            Self::Repo { url } | Self::EditPage { url } => url.clone(),
+        }
+    }
+
+    fn plan(&self) -> crate::actions::CommandPlan {
+        match self {
+            Self::Gist { gist_id } => crate::actions::open_browser_command(gist_id),
+            Self::Repo { url } | Self::EditPage { url } => crate::actions::open_url_command(url),
+        }
+    }
+
+    /// The status once the opener ran: `Ok` when it succeeded. Every wording names the URL,
+    /// because an opener can exit 0 without showing anything.
+    pub(super) fn status(&self, opened: bool) -> String {
+        let url = self.url();
+        match (self, opened) {
+            (Self::EditPage { .. }, true) => format!("Make it public at {url}, then press R"),
+            (Self::EditPage { .. }, false) => {
+                format!("couldn't open a browser — open {url}, then press R")
+            }
+            (_, true) => format!("Opened {url} in the browser"),
+            (_, false) => format!("couldn't open a browser — open {url}"),
+        }
+    }
+}
+
+/// Open `target` in the browser as a background job whose result comes back (issue #615).
+/// With no browser to open (SSH without a display, no `xdg-open`, a container) the status
+/// says so and names the URL, instead of claiming a page that never appears.
+pub(super) fn open_in_browser(jobs: &mut Jobs, state: &mut AppState, target: BrowserTarget) {
+    let plan = target.plan();
     jobs.spawn_action(
         state,
         ActionJobSpec::new(
-            ActionJobKind::OpenEditPage { url: url.clone() },
-            "Opening the edit page…",
+            ActionJobKind::OpenBrowser { url: target.url() },
+            "Opening the browser…",
         ),
-        move || crate::actions::execute_command(&plan).map_err(|e| e.to_string()),
-        move |result, state| {
-            on_edit_page_opened(state, &url, result);
+        move || crate::actions::execute_command(&plan).is_ok(),
+        move |opened, state| {
+            state.set_status(target.status(opened));
             LoopFlow::Proceed
         },
     );
-}
-
-pub(super) fn on_edit_page_opened(
-    state: &mut AppState,
-    url: &str,
-    result: std::result::Result<String, String>,
-) {
-    state.set_status(match result {
-        Ok(_) => format!("Make it public at {url}, then press R"),
-        Err(_) => format!("couldn't open a browser — open {url}, then press R"),
-    });
-}
-
-pub(super) fn open_url(state: &mut AppState, url: &str, status: &str) {
-    let plan = crate::actions::open_url_command(url);
-    std::thread::spawn(move || {
-        let _ = crate::actions::execute_command(&plan);
-    });
-    state.set_status(status);
 }
 
 /// Copy a gist's web URL (payload already resolved at key time — issue #244).
@@ -797,23 +803,38 @@ mod tests {
 
     // ---- poll_channel -------------------------------------------------
 
-    /// Issue #614: the status names the edit page either way, and says when no browser
-    /// opened, so a headless session still has a way to make the gist public.
+    /// Issues #614 and #615: every browser status names the URL, and says when no browser
+    /// opened, so a headless session still has a way to the page.
     #[test]
-    fn the_edit_page_status_names_the_url_and_a_failed_opener() {
-        let url = "https://gist.github.com/me/g1/edit";
-        let mut state = initial_state();
-
-        on_edit_page_opened(&mut state, url, Ok(String::new()));
+    fn browser_statuses_name_the_url_and_a_failed_opener() {
+        let edit = BrowserTarget::EditPage {
+            url: "https://gist.github.com/me/g1/edit".into(),
+        };
         assert_eq!(
-            state.status.as_deref(),
-            Some("Make it public at https://gist.github.com/me/g1/edit, then press R")
+            edit.status(true),
+            "Make it public at https://gist.github.com/me/g1/edit, then press R"
         );
-
-        on_edit_page_opened(&mut state, url, Err("xdg-open: not found".into()));
         assert_eq!(
-            state.status.as_deref(),
-            Some("couldn't open a browser — open https://gist.github.com/me/g1/edit, then press R")
+            edit.status(false),
+            "couldn't open a browser — open https://gist.github.com/me/g1/edit, then press R"
+        );
+        let gist = BrowserTarget::Gist {
+            gist_id: "g1".into(),
+        };
+        assert_eq!(
+            gist.status(true),
+            "Opened https://gist.github.com/g1 in the browser"
+        );
+        assert_eq!(
+            gist.status(false),
+            "couldn't open a browser — open https://gist.github.com/g1"
+        );
+        let repo = BrowserTarget::Repo {
+            url: "https://github.com/akunzai/gistui".into(),
+        };
+        assert_eq!(
+            repo.status(false),
+            "couldn't open a browser — open https://github.com/akunzai/gistui"
         );
     }
 

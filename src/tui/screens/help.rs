@@ -480,6 +480,8 @@ Mouse (on by default; disable with mouse = false in config or --no-mouse)
   Ctrl+p     command palette (all actions + cross-screen navigation; type to filter)
   T          toggle light/dark colour theme (saved to config)
   Up/Down    scroll this help text
+  browser    o, V, and the repo link name the page's URL in the status, and say so when
+             no browser could open (SSH, no xdg-open, a container)
   NO_COLOR   set this env var to disable syntax highlighting (preview + diff)"
         }
         HelpTopic::About => {
