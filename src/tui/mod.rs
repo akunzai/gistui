@@ -475,6 +475,10 @@ pub enum KeyOutcome {
     OpenRepoUrl {
         url: String,
     },
+    /// Open an owned secret gist's edit page, where GitHub makes it public (issue #614).
+    OpenGistEditPage {
+        url: String,
+    },
     RefreshPreview {
         entry: DeferredEntry,
         file: GistFileRef,
@@ -1217,6 +1221,28 @@ impl AppState {
         self.find_gist_file(&file.gist_id, &file.filename)
             .cloned()
             .unwrap_or_else(|| file.to_gist_file())
+    }
+
+    /// `R` in the Gist manager and detail: re-read the gist list, picking up changes made
+    /// outside gistui (issue #614). A refresh already running is left to finish.
+    pub(crate) fn refresh_gist_list(&mut self) {
+        if !self.loading {
+            self.gist_list_stale = true;
+            self.set_status("Refreshing gists…");
+        }
+    }
+
+    /// The edit page of `gist_id` when it is an owned secret gist — the only gist GitHub can
+    /// make public (issue #614).
+    pub(crate) fn make_public_url(&self, gist_id: &str) -> Option<String> {
+        let group = self.group_by_id(gist_id)?;
+        if group.public || !self.gist_is_owned(gist_id) {
+            return None;
+        }
+        let owner = Some(group.owner_login.as_str())
+            .filter(|o| !o.is_empty())
+            .or(self.gist_catalog.user_login.as_deref())?;
+        Some(crate::actions::gist_edit_url(owner, gist_id))
     }
 
     pub fn gist_is_owned(&self, gist_id: &str) -> bool {

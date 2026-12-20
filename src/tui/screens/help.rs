@@ -373,8 +373,9 @@ Mouse (on by default; disable with mouse = false in config or --no-mouse)
   o          open the gist in your web browser
   y          copy the gist's URL to the system clipboard
   H          open revision history (browse, diff, restore)
+  R          refresh the gist list (picks up changes made on github.com)
   q / Esc    back to the list
-             (edit description, compact, delete: gist detail only, owned gists)
+             (edit description, make public, compact, delete: gist detail only, owned gists)
   Rows read: badge · description · #id · file count · ☆ stargazers · ⑂ forks ·
   comments · age. Counts appear only when non-zero.
   ★ prefix = you starred it; ⑂ prefix = this gist is a fork.
@@ -393,12 +394,17 @@ Mouse (on by default; disable with mouse = false in config or --no-mouse)
   *          star / unstar this gist
   o          open the gist in your web browser
   y          copy the gist's URL to the system clipboard
+  R          refresh the gist list (picks up changes made on github.com)
   q / Esc    back to the gist manager
   Info line shows ☆ stargazers, ⑂ forks, and the comment count when non-zero
   Owned gists only:
   e          edit the gist description (Enter apply, Esc cancel)
              ←/→/Home/End move the text cursor · Del deletes ahead
   c          compact revisions (y/n confirm; gist info shown as context)
+  V          make a secret gist public: opens its edit page in the browser, where
+             GitHub makes the change (no API can); press R afterwards. The status shows
+             the page's URL, for when no browser can open. A public gist cannot be
+             made secret again
   X          delete the entire gist and all its files (y/n confirm)
   Others' gists:
   F          fork into your account"

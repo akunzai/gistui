@@ -133,6 +133,10 @@ pub(super) enum ActionJobKind {
     /// Every Gist revision job. Its semantic identity is owned by the workflow module
     /// (`src/tui/gist_revision.rs`, issue #430), not spelled out again here.
     Revision(super::gist_revision::RevisionJobKind),
+    /// Open a gist's edit page and report whether a browser opener ran (issue #614).
+    OpenEditPage {
+        url: String,
+    },
 }
 
 impl ActionJobKind {
@@ -143,7 +147,10 @@ impl ActionJobKind {
         match self {
             Self::Mutation(_) | Self::SaveHunks(_) => true,
             Self::Revision(kind) => kind.is_gist_mutation(),
-            Self::GistFetch(_) | Self::FetchComments { .. } | Self::AnalyzeCompact { .. } => false,
+            Self::GistFetch(_)
+            | Self::FetchComments { .. }
+            | Self::AnalyzeCompact { .. }
+            | Self::OpenEditPage { .. } => false,
         }
     }
 }
@@ -224,6 +231,38 @@ pub(super) fn open_browser_gist(state: &mut AppState, gist_id: &str) {
         let _ = crate::actions::execute_command(&plan);
     });
     state.set_status(format!("Opening gist {gist_id} in the browser…"));
+}
+
+/// Open a gist's edit page, the only way GitHub makes a secret gist public (issue #614).
+/// Unlike [`open_url`], the opener's result comes back: with no browser to open (SSH, no
+/// `xdg-open`, a container) the page is the user's only route, so the status always names
+/// the URL and says when the opener failed. An opener can exit 0 without showing anything,
+/// which the URL in the status covers.
+pub(super) fn open_edit_page(jobs: &mut Jobs, state: &mut AppState, url: String) {
+    let plan = crate::actions::open_url_command(&url);
+    jobs.spawn_action(
+        state,
+        ActionJobSpec::new(
+            ActionJobKind::OpenEditPage { url: url.clone() },
+            "Opening the edit page…",
+        ),
+        move || crate::actions::execute_command(&plan).map_err(|e| e.to_string()),
+        move |result, state| {
+            on_edit_page_opened(state, &url, result);
+            LoopFlow::Proceed
+        },
+    );
+}
+
+pub(super) fn on_edit_page_opened(
+    state: &mut AppState,
+    url: &str,
+    result: std::result::Result<String, String>,
+) {
+    state.set_status(match result {
+        Ok(_) => format!("Make it public at {url}, then press R"),
+        Err(_) => format!("couldn't open a browser — open {url}, then press R"),
+    });
 }
 
 pub(super) fn open_url(state: &mut AppState, url: &str, status: &str) {
@@ -757,6 +796,26 @@ mod tests {
     use std::sync::mpsc;
 
     // ---- poll_channel -------------------------------------------------
+
+    /// Issue #614: the status names the edit page either way, and says when no browser
+    /// opened, so a headless session still has a way to make the gist public.
+    #[test]
+    fn the_edit_page_status_names_the_url_and_a_failed_opener() {
+        let url = "https://gist.github.com/me/g1/edit";
+        let mut state = initial_state();
+
+        on_edit_page_opened(&mut state, url, Ok(String::new()));
+        assert_eq!(
+            state.status.as_deref(),
+            Some("Make it public at https://gist.github.com/me/g1/edit, then press R")
+        );
+
+        on_edit_page_opened(&mut state, url, Err("xdg-open: not found".into()));
+        assert_eq!(
+            state.status.as_deref(),
+            Some("couldn't open a browser — open https://gist.github.com/me/g1/edit, then press R")
+        );
+    }
 
     #[test]
     fn returns_none_and_leaves_slot_when_empty() {

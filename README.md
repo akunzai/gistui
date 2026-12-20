@@ -49,6 +49,11 @@ then preview and save the changed sides. Unselected differences stay in place;
 changes made outside gistui stop the save. When either file changes while the
 diff is open, `R` reloads both sides in place. See `?` in the diff for the keys.
 
+`g` opens the gist manager. `R` there re-reads your gists after a change on
+github.com. In a gist's detail, `V` opens a secret gist's edit page, where
+GitHub makes it public. GitHub offers no API for that change and cannot make a
+public gist secret again.
+
 ## Docs
 
 - [Releases](https://github.com/akunzai/gistui/releases) — version history and release notes.

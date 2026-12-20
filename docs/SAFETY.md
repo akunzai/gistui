@@ -4,11 +4,14 @@
 
 Gists you do not own (e.g. from the starred filter) are **read-only**: you can preview, diff,
 download, and open in the browser, but pin, upload, and remove-file are refused with a status
-message. Edit description, compact, delete, and revision restore are only offered in **gist
-detail** for gists you own; on others' gists those keys are hidden (silent no-op). Open gist
+message. Edit description, make public, compact, delete, and revision restore are only offered
+in **gist detail** for gists you own; on others' gists those keys are hidden (silent no-op). Open gist
 detail and press `F` to fork one into your account.
 
 Star/unstar (`*`) and fork (`F`) are remote structure writes; they do not overwrite local files.
+
+Make public (`V`) writes nothing from gistui: it opens the secret gist's edit page, and the change
+happens on github.com. GitHub cannot turn a public gist secret again.
 
 ## Local writes
 

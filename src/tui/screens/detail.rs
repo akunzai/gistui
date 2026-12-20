@@ -110,6 +110,10 @@ pub(crate) fn detail_guard(state: &AppState, code: KeyCode) -> bool {
         KeyCode::Char('o' | 'y' | 'H' | '*') => gist_id.is_some(),
         KeyCode::Char('e' | 'c' | 'X') => owned,
         KeyCode::Char('F') => gist_id.is_some() && !owned,
+        KeyCode::Char('V') => gist_id
+            .as_deref()
+            .is_some_and(|id| state.make_public_url(id).is_some()),
+        KeyCode::Char('R') => !state.loading,
         // Load older comments: needs both a page to load AND the Comments tab focused —
         // `can_load_older_comments` only checks the former (issue #288: previously the
         // palette enabled this even while the Files tab was focused, where `m` is a no-op).
@@ -189,6 +193,17 @@ impl AppState {
                 };
                 return KeyOutcome::CopyGistUrl { gist_id };
             }
+            KeyCode::Char('V') if detail_guard(self, code) => {
+                let Some(url) = self
+                    .detail()
+                    .and_then(|d| d.gist_id.clone())
+                    .and_then(|id| self.make_public_url(&id))
+                else {
+                    return KeyOutcome::None;
+                };
+                return KeyOutcome::OpenGistEditPage { url };
+            }
+            KeyCode::Char('R') if detail_guard(self, code) => self.refresh_gist_list(),
             KeyCode::Char('H') if detail_guard(self, code) => {
                 if self.open_revisions() {
                     if let Some(gist_id) = self.revision().and_then(|r| r.gist_id.clone()) {
@@ -1427,6 +1442,55 @@ mod tests {
         detail_mut(&mut state).file_cursor = 0;
         state.handle_key_with(KeyCode::Char('f'), KeyModifiers::CONTROL);
         assert_eq!(detail_ref(&state).file_cursor, 1);
+    }
+
+    /// Issue #614: `V` opens an owned secret gist's edit page — the only way GitHub makes a
+    /// gist public. A public gist or someone else's is not offered.
+    #[test]
+    fn v_opens_the_edit_page_of_an_owned_secret_gist_only() {
+        let gist = |id: &str, owner: &str, public: bool| GistFile {
+            public,
+            owner_login: owner.into(),
+            ..GistFile::fixture(id, "a.txt")
+        };
+        let mut state = initial_state();
+        state.gist_catalog.user_login = Some("me".into());
+        state.gist_catalog.owned = vec![gist("secret", "me", false), gist("open", "me", true)];
+        state.gist_catalog.starred = vec![gist("theirs", "other", false)];
+        state.screen = Screen::GistDetail(Box::default());
+
+        detail_mut(&mut state).gist_id = Some("secret".into());
+        assert_eq!(
+            state.handle_key(KeyCode::Char('V')),
+            KeyOutcome::OpenGistEditPage {
+                url: "https://gist.github.com/me/secret/edit".into()
+            }
+        );
+        for id in ["open", "theirs"] {
+            detail_mut(&mut state).gist_id = Some(id.into());
+            assert_eq!(
+                state.handle_key(KeyCode::Char('V')),
+                KeyOutcome::None,
+                "{id}"
+            );
+        }
+    }
+
+    /// Issue #614: `R` re-reads the gist list, unless a refresh is already running.
+    #[test]
+    fn r_in_detail_refreshes_the_gist_list() {
+        let mut state = state_with_gists();
+        state.screen = Screen::GistDetail(Box::default());
+        detail_mut(&mut state).gist_id = Some("g1".into());
+
+        state.handle_key(KeyCode::Char('R'));
+        assert!(state.gist_list_stale);
+        assert_eq!(state.status.as_deref(), Some("Refreshing gists…"));
+
+        state.gist_list_stale = false;
+        state.loading = true;
+        state.handle_key(KeyCode::Char('R'));
+        assert!(!state.gist_list_stale);
     }
 
     #[test]

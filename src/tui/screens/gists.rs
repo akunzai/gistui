@@ -46,6 +46,7 @@ pub(crate) fn gists_guard(state: &AppState, code: KeyCode) -> bool {
         < state.visible_gist_groups().len();
     match code {
         KeyCode::Enter | KeyCode::Char('o' | 'y' | 'H' | '*') => has_sel,
+        KeyCode::Char('R') => !state.loading,
         _ => false,
     }
 }
@@ -96,6 +97,7 @@ impl AppState {
                 let gist_id = group.id.clone();
                 self.open_gist_detail(gist_id);
             }
+            KeyCode::Char('R') if gists_guard(self, code) => self.refresh_gist_list(),
             KeyCode::Char('o') if gists_guard(self, code) => {
                 let Some(gist_id) = self.context_gist_id() else {
                     return KeyOutcome::None;
@@ -329,6 +331,15 @@ mod tests {
     }
 
     /// Issue #496: the scroll cap is measured on the row as painted, counts and all.
+    /// Issue #614: `R` in the Gist manager re-reads the gist list, even with none loaded.
+    #[test]
+    fn r_in_the_gist_manager_refreshes_the_gist_list() {
+        let mut state = initial_state();
+        state.screen = Screen::Gists(Box::default());
+        state.handle_key(KeyCode::Char('R'));
+        assert!(state.gist_list_stale);
+    }
+
     #[test]
     fn gists_scroll_cap_is_the_painted_row() {
         let mut state = initial_state();
