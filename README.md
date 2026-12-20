@@ -46,7 +46,8 @@ command palette. The mouse works by default. `gistui --help` lists the flags.
 When each side has changes to keep, the diff shows Local on the left and Gist
 on the right. Copy individual hunks in either direction, undo staged copies,
 then preview and save the changed sides. Unselected differences stay in place;
-changes made outside gistui stop the save. See `?` in the diff for the keys.
+changes made outside gistui stop the save. When either file changes while the
+diff is open, `R` reloads both sides in place. See `?` in the diff for the keys.
 
 ## Docs
 

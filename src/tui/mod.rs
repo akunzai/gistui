@@ -611,7 +611,11 @@ pub enum DiffKind {
     Revision,
     /// A local file against a gist file. The saved Gist side — what `d` writes without
     /// fetching again — lives in the Merge ([`DiffState::saved_gist`]).
-    Sync { pair: crate::domain::SyncPair },
+    /// `upload_orientation` frames the preview local → gist; a reload keeps it.
+    Sync {
+        pair: crate::domain::SyncPair,
+        upload_orientation: bool,
+    },
 }
 
 /// Confirm modal — carried on [`Screen::Confirm`] (issue #242).

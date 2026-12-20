@@ -27,6 +27,9 @@ pub struct SyncRequest {
 pub enum SyncIntent {
     /// Open the pair's Diff, framed local → gist when `upload_orientation`.
     Compare { upload_orientation: bool },
+    /// Read both sides of the open Diff again and redraw it in place, keeping its position
+    /// (issue #610). A failure keeps the Diff on screen.
+    Reload { upload_orientation: bool },
     /// Download the gist file: over an existing local file through its Diff, else directly.
     Pull,
     /// Upload the local file: preview a replace of the gist file, or add it when the gist
@@ -60,6 +63,9 @@ pub(super) fn dispatch(jobs: &mut Jobs, state: &mut AppState, request: SyncReque
     match intent {
         SyncIntent::Compare { upload_orientation } => {
             compare(jobs, state, entry, pair, upload_orientation, None)
+        }
+        SyncIntent::Reload { upload_orientation } => {
+            reload(jobs, state, entry, pair, upload_orientation)
         }
         SyncIntent::Pull => pull(jobs, state, entry, pair),
         SyncIntent::Push { replaces: true } => push_replace(jobs, state, entry, pair),
@@ -159,12 +165,61 @@ fn compare(
         "Loading diff…",
         fetched,
         move |state, fetched, result| {
-            let flow = on_compare(state, fetched, result, upload_orientation);
-            // Entering the Diff clears the status, so it can only be set once it has opened.
-            if let Some(status) = status.filter(|_| state.screen.is_diff()) {
-                state.set_status(status);
+            match on_compare(state, fetched, result, upload_orientation) {
+                // Entering the Diff clears the status, so it can only be set once it has opened.
+                Ok(()) => {
+                    if let Some(status) = status.filter(|_| state.screen.is_diff()) {
+                        state.set_status(status);
+                    }
+                }
+                Err((step, error)) => state.set_status(format!("{step} failed: {error}")),
             }
-            flow
+            LoopFlow::Proceed
+        },
+    );
+}
+
+/// `Reload`: compare the pair again over the open Diff, then put back where the user was.
+fn reload(
+    jobs: &mut Jobs,
+    state: &mut AppState,
+    entry: DeferredEntry,
+    pair: SyncPair,
+    upload_orientation: bool,
+) {
+    let Some(position) = state.diff().map(crate::tui::DiffState::position) else {
+        return;
+    };
+    let (local_label, gist_label) = labels(state, &pair, pair.local.exists());
+    let fetched = Fetched {
+        entry,
+        pair,
+        local_label,
+        gist_label,
+    };
+    fetch(
+        jobs,
+        state,
+        "Reloading diff…",
+        fetched,
+        move |state, fetched, result| {
+            match on_compare(state, fetched, result, upload_orientation) {
+                Ok(()) => {
+                    let radius = state.effective_diff_context();
+                    let wrap = state.diff_wrap;
+                    if let Some(diff) = state.diff_mut() {
+                        diff.restore_position(position, radius, wrap);
+                    }
+                    // An identical reload may already report a failed baseline record.
+                    let baseline = state.status.take();
+                    state.set_status("Diff reloaded");
+                    if let Some(baseline) = baseline {
+                        state.append_status(baseline);
+                    }
+                }
+                Err((_, error)) => state.set_status(format!("reload failed: {error}")),
+            }
+            LoopFlow::Proceed
         },
     );
 }
@@ -216,28 +271,23 @@ fn cannot_read(state: &mut AppState, path: &std::path::Path, error: impl std::fm
     ));
 }
 
-/// `Compare` apply: diff the local file (empty when there is none yet) against the gist.
+/// `Compare` and `Reload` apply: diff the local file (empty when there is none yet) against
+/// the gist. On failure, the step that failed (`fetch` / `read`) and its error.
 fn on_compare(
     state: &mut AppState,
     fetched: Fetched,
     result: Result<String, String>,
     upload_orientation: bool,
-) -> LoopFlow {
-    match result {
-        Ok(remote) => {
-            let local = if fetched.pair.local.exists() {
-                crate::domain::read_text_file_capped(&fetched.pair.local)
-            } else {
-                Ok(String::new())
-            };
-            match local {
-                Ok(local) => open_diff(state, fetched, local, remote, upload_orientation),
-                Err(error) => state.set_status(format!("read failed: {error}")),
-            }
-        }
-        Err(error) => state.set_status(format!("fetch failed: {error}")),
-    }
-    LoopFlow::Proceed
+) -> Result<(), (&'static str, String)> {
+    let remote = result.map_err(|error| ("fetch", error))?;
+    let local = if fetched.pair.local.exists() {
+        crate::domain::read_text_file_capped(&fetched.pair.local)
+            .map_err(|error| ("read", error))?
+    } else {
+        String::new()
+    };
+    open_diff(state, fetched, local, remote, upload_orientation);
+    Ok(())
 }
 
 /// `Pull` apply: diff against an existing local file (its `d` overwrites it), or write a
@@ -340,7 +390,10 @@ fn open_diff(
             )),
             merge_dimensions: None,
             identical,
-            kind: crate::tui::DiffKind::Sync { pair: fetched.pair },
+            kind: crate::tui::DiffKind::Sync {
+                pair: fetched.pair,
+                upload_orientation,
+            },
         })),
     );
     // After entering the Diff, which clears the status a failed record appends to.
@@ -392,7 +445,9 @@ pub(super) fn request_download(state: &mut AppState, target: &std::path::Path) {
 
 pub(super) fn download(state: &mut AppState, mode: crate::actions::DownloadMode) {
     let Some((pair, content)) = state.diff().and_then(|d| match &d.kind {
-        crate::tui::DiffKind::Sync { pair } => Some((pair.clone(), d.saved_gist()?.to_string())),
+        crate::tui::DiffKind::Sync { pair, .. } => {
+            Some((pair.clone(), d.saved_gist()?.to_string()))
+        }
         crate::tui::DiffKind::Revision => None,
     }) else {
         return;
@@ -1073,6 +1128,112 @@ mod tests {
         run(&mut state, &gist_serving("a.txt", "new\n"), request);
         assert!(state.screen.is_diff(), "on {:?}", state.screen);
         (state, path)
+    }
+
+    /// Press `R` in the open Diff and run the reload against `runner`.
+    fn reload(state: &mut AppState, runner: &Arc<SeqRunner>) {
+        let crate::tui::KeyOutcome::Sync(request) =
+            state.handle_key(crossterm::event::KeyCode::Char('R'))
+        else {
+            panic!("R should reload a sync Diff");
+        };
+        assert!(matches!(request.intent, SyncIntent::Reload { .. }));
+        run(state, runner, request);
+    }
+
+    /// Issue #610: `R` re-reads both sides in place; Back still returns where the Diff came
+    /// from, not to the Diff before the reload.
+    #[test]
+    fn r_reloads_both_sides_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut state, path) = state_on_diff(dir.path());
+        let depth = state.nav_stack.len();
+        std::fs::write(&path, "edited\n").unwrap();
+
+        reload(&mut state, &gist_serving("a.txt", "pushed\n"));
+
+        let merge = state.diff().and_then(|d| d.merge.as_ref()).unwrap();
+        assert_eq!(merge.local, "edited\n");
+        assert_eq!(merge.gist, "pushed\n");
+        assert_eq!(state.status.as_deref(), Some("Diff reloaded"));
+        assert_eq!(state.nav_stack.len(), depth);
+        state.handle_key(crossterm::event::KeyCode::Esc);
+        assert_eq!(state.screen, Screen::List);
+    }
+
+    /// Issue #610: the scroll and selected hunk survive a reload, clamped to the new diff.
+    #[test]
+    fn a_reload_keeps_the_position_clamped_to_the_new_diff() {
+        let dir = tempfile::tempdir().unwrap();
+        let lines = |changed: &[usize]| -> String {
+            (0..40)
+                .map(|i| {
+                    if changed.contains(&i) {
+                        format!("x{i}\n")
+                    } else {
+                        format!("{i}\n")
+                    }
+                })
+                .collect()
+        };
+        let (mut state, path) = state_with_local(dir.path(), &lines(&[]), false);
+        let request = request(&state, pair(&path, "a.txt"), SyncIntent::Pull);
+        run(
+            &mut state,
+            &gist_serving("a.txt", &lines(&[5, 20, 35])),
+            request,
+        );
+        let radius = state.effective_diff_context();
+        let diff = state.diff_mut().unwrap();
+        diff.merge.as_mut().unwrap().selected = 2;
+        diff.body.scroll = 30;
+        diff.body.hscroll = 1;
+        let before = diff.geometry(radius, false).unwrap().last_row();
+
+        reload(&mut state, &gist_serving("a.txt", &lines(&[5])));
+
+        let diff = state.diff().unwrap();
+        assert_eq!(diff.merge.as_ref().unwrap().selected, 0);
+        assert_eq!(diff.body.hscroll, 1);
+        let last = diff.geometry(radius, false).unwrap().last_row();
+        assert!(last < before, "the reloaded diff is shorter");
+        assert_eq!(diff.body.scroll, 30.min(last));
+    }
+
+    /// Issue #610: a failed reload keeps the Diff it was reloading.
+    #[test]
+    fn a_failed_reload_keeps_the_diff() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut state, _path) = state_on_diff(dir.path());
+        let before = state.screen.clone();
+
+        reload(
+            &mut state,
+            &Arc::new(SeqRunner::new(vec![CommandOutput::err("HTTP 502")])),
+        );
+
+        assert_eq!(state.screen, before);
+        assert!(
+            state
+                .status
+                .as_deref()
+                .is_some_and(|s| s.starts_with("reload failed:") && s.contains("HTTP 502")),
+            "{:?}",
+            state.status
+        );
+    }
+
+    /// Issue #610: an edit that makes both sides equal reads identical after the reload.
+    #[test]
+    fn a_reload_that_makes_the_sides_equal_reads_identical() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut state, path) = state_on_diff(dir.path());
+        std::fs::write(&path, "new\n").unwrap();
+
+        reload(&mut state, &gist_serving("a.txt", "new\n"));
+
+        assert!(state.diff_identical());
+        assert_eq!(state.status.as_deref(), Some("Diff reloaded"));
     }
 
     #[test]

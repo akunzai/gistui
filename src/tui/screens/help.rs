@@ -428,6 +428,8 @@ Mouse (on by default; disable with mouse = false in config or --no-mouse)
   c          toggle context: configured radius <-> full file (remembered)
   d / u      download over the local file / upload to the gist file the diff shows
              (not offered in a revision diff or while hunks are staged)
+  R          reload: re-read the local file and re-fetch the gist file, keeping the
+             scroll and selected hunk (not offered in a revision diff or while staged)
   staged     Esc / q offers Save / Discard / Cancel before leaving
   syntax     unchanged context lines are syntax-highlighted by file type
   newline    a file-final-newline-only difference counts as identical

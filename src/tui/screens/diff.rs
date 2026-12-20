@@ -72,12 +72,53 @@ pub(crate) fn diff_guard(state: &AppState, code: KeyCode) -> bool {
             .and_then(|d| d.merge.as_ref())
             .is_some_and(|m| m.can_undo()),
         KeyCode::Char('s') => state.hunks_dirty(),
+        // Reloading would drop staged hunks; a revision Diff has nothing that can change.
+        KeyCode::Char('R') => state.sync_pair().is_some() && !state.hunks_dirty(),
         _ => false,
     }
 }
 
+/// Where the user is in a Diff, carried across a reload (issue #610).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DiffPosition {
+    scroll: u16,
+    hscroll: u16,
+    selected: Option<usize>,
+    dimensions: Option<crate::tui::diff_geometry::Dimensions>,
+}
+
 impl crate::tui::DiffState {
-    fn geometry(
+    pub(crate) fn position(&self) -> DiffPosition {
+        DiffPosition {
+            scroll: self.body.scroll,
+            hscroll: self.body.hscroll,
+            selected: self.merge.as_ref().map(|m| m.selected),
+            dimensions: self.merge_dimensions,
+        }
+    }
+
+    /// Put a reloaded Diff back at `position`, clamped to what it now holds. Keeping the
+    /// dimensions stops the next frame from revealing the hunk over the kept scroll.
+    pub(crate) fn restore_position(
+        &mut self,
+        position: DiffPosition,
+        radius: Option<usize>,
+        wrap: bool,
+    ) {
+        self.body.hscroll = position.hscroll;
+        let Some(merge) = self.merge.as_mut() else {
+            self.body.scroll = position.scroll;
+            return;
+        };
+        if let Some(selected) = position.selected {
+            merge.selected = selected.min(merge.hunk_count().saturating_sub(1));
+        }
+        self.merge_dimensions = position.dimensions;
+        let geometry = self.geometry(radius, wrap).unwrap();
+        self.body.scroll = position.scroll.min(geometry.last_row());
+    }
+
+    pub(crate) fn geometry(
         &self,
         radius: Option<usize>,
         wrap: bool,
@@ -90,7 +131,7 @@ impl crate::tui::DiffState {
     /// The one place the unified preview and identical-state are derived: from the Merge's
     /// staged bytes under the Merge's policy, so no caller can refresh them out of order.
     fn refresh_derived(&mut self) {
-        if let (Some(merge), crate::tui::DiffKind::Sync { pair }) = (&self.merge, &self.kind) {
+        if let (Some(merge), crate::tui::DiffKind::Sync { pair, .. }) = (&self.merge, &self.kind) {
             let policy = merge.policy();
             self.identical = policy.identical(&merge.local, &merge.gist);
             self.body.text = policy.diff(
@@ -252,6 +293,22 @@ impl AppState {
             KeyCode::Char('u') if diff_guard(self, code) => {
                 return self.upload_intent();
             }
+            KeyCode::Char('R') if diff_guard(self, code) => {
+                let Some(crate::tui::DiffKind::Sync {
+                    pair,
+                    upload_orientation,
+                }) = self.diff().map(|d| d.kind.clone())
+                else {
+                    return KeyOutcome::None;
+                };
+                return KeyOutcome::Sync(crate::tui::sync::SyncRequest {
+                    entry: self
+                        .defer_replacement()
+                        .unwrap_or_else(|| self.defer_entry()),
+                    pair,
+                    intent: crate::tui::sync::SyncIntent::Reload { upload_orientation },
+                });
+            }
             // Toggle between the configured context radius and the full file; the line
             // count changes, so reset the vertical scroll. The choice is persisted.
             KeyCode::Char('c') => {
@@ -346,7 +403,7 @@ pub(crate) fn diff_footer(state: &AppState) -> String {
     let back = "Esc/q back";
     if let Some(merge) = state.diff().and_then(|d| d.merge.as_ref()) {
         if state.diff_identical() && !merge.dirty() {
-            return format!("Files are identical — nothing to sync  ·  {scroll}  ·  {wrap}  ·  {context}  ·  {back}");
+            return format!("Files are identical — nothing to sync  ·  {scroll}  ·  R reload  ·  {wrap}  ·  {context}  ·  {back}");
         }
         let hunk = if merge.hunk_count() == 0 {
             "No remaining hunks".to_string()
@@ -356,7 +413,7 @@ pub(crate) fn diff_footer(state: &AppState) -> String {
         let actions = if merge.dirty() {
             "s save · z undo"
         } else {
-            "d download · u upload"
+            "d download · u upload · R reload"
         };
         return format!("{hunk}  ·  n/N hunks  ·  [ to Local  ·  ] to Gist  ·  {actions}  ·  {wrap}  ·  {context}  ·  {back}");
     }
@@ -367,9 +424,11 @@ pub(crate) fn diff_footer(state: &AppState) -> String {
             format!("{scroll}  ·  {wrap}  ·  {context}  ·  {back}")
         }
     } else if state.diff_identical() {
-        format!("Files are identical — nothing to sync  ·  {scroll}  ·  {wrap}  ·  {context}  ·  {back}")
+        format!("Files are identical — nothing to sync  ·  {scroll}  ·  R reload  ·  {wrap}  ·  {context}  ·  {back}")
     } else {
-        format!("{scroll}  ·  d download  ·  u upload  ·  {wrap}  ·  {context}  ·  {back}")
+        format!(
+            "{scroll}  ·  d download  ·  u upload  ·  R reload  ·  {wrap}  ·  {context}  ·  {back}"
+        )
     }
 }
 
@@ -538,6 +597,34 @@ mod tests {
         assert!(!state.diff_wrap);
     }
 
+    /// Issue #610: `R` is offered in a sync Diff, never in a revision Diff or over staged hunks.
+    #[test]
+    fn r_reloads_only_an_unstaged_sync_diff() {
+        use crate::tui::test_support::enter_hunk_diff;
+        let mut state = initial_state();
+        enter_hunk_diff(&mut state, "a\nlocal\n", "a\ngist\n");
+        assert!(diff_footer(&state).contains("R reload"));
+        let KeyOutcome::Sync(request) = state.handle_key(KeyCode::Char('R')) else {
+            panic!("expected a reload request");
+        };
+        assert_eq!(
+            request.intent,
+            crate::tui::sync::SyncIntent::Reload {
+                upload_orientation: false
+            }
+        );
+        assert_eq!(request.pair, state.sync_pair().cloned().unwrap());
+
+        state.handle_key(KeyCode::Char(']'));
+        assert!(!diff_footer(&state).contains("R reload"));
+        assert_eq!(state.handle_key(KeyCode::Char('R')), KeyOutcome::None);
+
+        let mut state = initial_state();
+        state.screen = Screen::Diff(Box::default());
+        assert!(!diff_footer(&state).contains("R reload"));
+        assert_eq!(state.handle_key(KeyCode::Char('R')), KeyOutcome::None);
+    }
+
     #[test]
     fn diff_footer_reflects_wrap_toggle() {
         let mut state = initial_state();
@@ -641,6 +728,7 @@ mod tests {
                     local: PathBuf::from("/home/u/.zshrc"),
                     gist: crate::domain::GistFileRef::id_name("g1", "zshrc"),
                 },
+                upload_orientation: false,
             },
             ..DiffState::default()
         }));
