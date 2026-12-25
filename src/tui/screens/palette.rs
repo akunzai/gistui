@@ -253,19 +253,12 @@ pub(crate) fn render_palette_vm(
         .iter()
         .map(|item| 2 + palette.key_width + 2 + item.label.chars().count());
     let content_width = longest_row.max().unwrap_or(20) as u16;
-    let width = if palette.has_query {
-        (area.width * 70 / 100).clamp(
-            content_width.saturating_add(4),
-            area.width.saturating_sub(2).max(1),
-        )
-    } else {
-        (area.width * 45 / 100).clamp(
-            content_width.saturating_add(4),
-            area.width.saturating_sub(2).max(1),
-        )
-    };
-    let max_h = area.height.saturating_sub(2).max(1) as usize;
-    let height = (body_lines + 2).clamp(3, max_h) as u16;
+    let percent = if palette.has_query { 70 } else { 45 };
+    // The terminal's size wins over the content's: a narrow one clips the rows (#631).
+    let width = (area.width * percent / 100)
+        .max(content_width.saturating_add(4))
+        .min(area.width.saturating_sub(2).max(1));
+    let height = (body_lines as u16 + 2).min(area.height.saturating_sub(2).max(1));
     let (x, y) = match (palette.mode, palette.anchor) {
         (PaletteMode::Menu, Some((col, row))) => (
             col.saturating_sub(width / 2)

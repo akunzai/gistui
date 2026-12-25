@@ -201,10 +201,10 @@ mod tests {
     use super::*;
     use crate::tui::render::MINIMAL_HINT;
     use crate::tui::test_support::{
-        click_painted, paint, pins_mut, pins_ref, state_with_two_gists,
+        click_painted, enter_hunk_diff, paint, pins_mut, pins_ref, state_with_two_gists,
     };
     use crate::tui::{initial_state, Screen};
-    use crossterm::event::KeyCode;
+    use crossterm::event::{KeyCode, KeyModifiers};
 
     #[test]
     fn a_status_replaces_the_hints() {
@@ -277,5 +277,59 @@ mod tests {
         state.editing_description = true;
         click_painted(&mut state, "; Menu");
         assert_eq!(state.description_input.to_string(), "");
+    }
+
+    /// No terminal size may crash a screen or what can open over it (#631).
+    #[test]
+    fn every_screen_paints_at_any_small_size() {
+        let mut states = Vec::new();
+        for screen in [
+            Screen::List,
+            Screen::Pins(Box::default()),
+            Screen::Gists(Box::default()),
+            Screen::Revisions(Box::default()),
+            Screen::Preview(Box::default()),
+            Screen::Diff(Box::default()),
+            Screen::Config(Box::default()),
+            Screen::Help(Box::default()),
+        ] {
+            let mut state = state_with_two_gists();
+            state.screen = screen;
+            for (key, modifiers) in [
+                (KeyCode::Char(';'), KeyModifiers::NONE),
+                (KeyCode::Char('p'), KeyModifiers::CONTROL),
+            ] {
+                let mut over = state.clone();
+                over.handle_key_with(key, modifiers);
+                states.push(over);
+            }
+            states.push(state);
+        }
+        let mut detail = state_with_two_gists();
+        detail.open_gist_detail(detail.gist_catalog.owned[0].gist_id.clone());
+        states.push(detail.clone());
+        detail.editing_description = true;
+        states.push(detail);
+        let mut hunks = initial_state();
+        enter_hunk_diff(&mut hunks, "a\nsame\nb\n", "x\nsame\ny\n");
+        states.push(hunks.clone());
+        hunks.handle_key(KeyCode::Char(']'));
+        hunks.handle_key(KeyCode::Char('s'));
+        assert!(hunks.screen.is_confirm());
+        states.push(hunks);
+        let mut busy = initial_state();
+        busy.bg_task_msg = Some("Working…".into());
+        states.push(busy);
+
+        for state in &states {
+            for (width, height) in (1..=60)
+                .step_by(3)
+                .map(|w| (w, 24))
+                .chain((1..=12).flat_map(|h| [(1, h), (12, h), (34, h), (80, h)]))
+            {
+                let painted = std::panic::catch_unwind(|| paint(state, width, height));
+                assert!(painted.is_ok(), "{width}x{height}: {:?}", state.screen);
+            }
+        }
     }
 }
