@@ -272,6 +272,19 @@ pub(crate) fn render_palette_vm(
         ),
     };
     let rect = Rect::new(x, y, width, height);
+    // The items' own area, below any query line; it scrolls to keep the selection in view.
+    let inner = rect.inner(Margin::new(1, 1));
+    let query_rows = u16::from(palette.has_query).min(inner.height);
+    let rows = Rect {
+        y: inner.y + query_rows,
+        height: inner.height - query_rows,
+        ..inner
+    };
+    let offset = (palette.selected + 1).saturating_sub(rows.height as usize);
+    let visible = || {
+        let items = palette.items.iter().enumerate();
+        items.skip(offset).take(rows.height as usize)
+    };
 
     frame.render_widget(Clear, rect);
 
@@ -288,7 +301,7 @@ pub(crate) fn render_palette_vm(
     if palette.items.is_empty() {
         lines.push(Line::from(Span::styled("  (no matches)", dim)));
     } else {
-        for (i, item) in palette.items.iter().enumerate() {
+        for (i, item) in visible() {
             let row_style = if i == palette.selected {
                 active
             } else if item.enabled {
@@ -323,19 +336,20 @@ pub(crate) fn render_palette_vm(
         rect,
     );
 
-    let inner = rect.inner(Margin::new(1, 1));
-    let mut y = inner.y + u16::from(palette.has_query);
-    for (index, item) in palette.items.iter().enumerate() {
-        if y >= inner.bottom() {
-            break;
-        }
+    // The scrollbar runs beside the items only: its track is the given area less one row each end.
+    let track = Rect {
+        y: rect.y + query_rows,
+        height: rect.height - query_rows,
+        ..rect
+    };
+    crate::tui::render::render_text_scrollbar(frame, track, palette.items.len(), offset);
+    for (y, (index, item)) in (rows.y..).zip(visible()) {
         if chrome.mouse_enabled && item.enabled {
             layout.register(
                 HitTarget::Row(RowTarget::Palette(index)),
-                Rect::new(inner.x, y, inner.width, 1),
+                Rect::new(rows.x, y, rows.width, 1),
             );
         }
-        y = y.saturating_add(1);
     }
     if chrome.mouse_enabled {
         let close = crate::tui::render::render_close_button(frame, rect, &state.settings.theme());
@@ -462,5 +476,37 @@ mod tests {
         state.open_palette_command();
         let p = build_palette_vm(&state);
         assert!(p.background.is_none());
+    }
+
+    /// The selection stays on screen past the first page, and a click there runs the row that is
+    /// painted, not the one that was at that height before scrolling (#633).
+    #[test]
+    fn scrolls_to_the_selection_and_clicks_land_on_the_painted_row() {
+        use crate::tui::test_support::{paint, painted_at, state_with_selection};
+        use crossterm::event::KeyModifiers;
+
+        for (key, modifiers, height) in [
+            (KeyCode::Char('p'), KeyModifiers::CONTROL, 24),
+            (KeyCode::Char(';'), KeyModifiers::NONE, 12),
+        ] {
+            let mut state = state_with_selection();
+            state.handle_key_with(key, modifiers);
+            let count = state.palette_visible_items().len();
+            for step in 0..count {
+                let selected = state.palette().unwrap().selected;
+                assert_eq!(selected, step);
+                let item = state.palette_visible_items()[selected].clone();
+                let (layout, buffer) = paint(&state, 80, height);
+                let (x, y) = painted_at(&buffer, &item.label);
+                assert_eq!(
+                    layout.resolve(x, y),
+                    item.enabled
+                        .then_some(HitTarget::Row(RowTarget::Palette(selected))),
+                    "{} after {step} steps",
+                    item.label
+                );
+                state.handle_key(KeyCode::Down);
+            }
+        }
     }
 }
