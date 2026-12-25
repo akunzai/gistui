@@ -142,8 +142,8 @@ impl crate::tui::DiffState {
     }
 
     /// Stage the selected hunk (`to_gist`) or undo; false when nothing changed.
-    pub(crate) fn stage(&mut self, to_gist: bool) -> bool {
-        let changed = self.merge.as_mut().is_some_and(|m| m.stage(to_gist));
+    pub(crate) fn stage(&mut self, to_gist: bool) -> Result<bool, String> {
+        let changed = self.merge.as_mut().map_or(Ok(false), |m| m.stage(to_gist));
         self.refresh_derived();
         changed
     }
@@ -240,6 +240,7 @@ impl AppState {
     }
 
     fn change_hunk(&mut self, key: char) {
+        self.status = None;
         if let Some(diff) = self.diff_mut() {
             match key {
                 'n' | 'N' => {
@@ -248,7 +249,7 @@ impl AppState {
                     }
                 }
                 '[' | ']' => {
-                    diff.stage(key == ']');
+                    self.status = diff.stage(key == ']').err();
                 }
                 'z' => {
                     diff.undo();
@@ -257,7 +258,6 @@ impl AppState {
             }
         }
         self.reveal_hunk();
-        self.status = None;
     }
 
     pub(crate) fn handle_key_diff(&mut self, code: KeyCode) -> KeyOutcome {
@@ -979,6 +979,31 @@ mod tests {
                 diff.merge.as_ref().unwrap().selected,
             );
         assert!(usize::from(diff.body.scroll) < geometry.rows().len());
+    }
+
+    #[test]
+    fn staging_past_the_size_limit_says_why_nothing_was_staged() {
+        let big = "x".repeat(crate::domain::MAX_TEXT_FILE_BYTES as usize / 2 + 1);
+        let local = format!("{big}\nsame\na\n");
+        let gist = format!("b\nsame\n{big}\n");
+        let mut state = initial_state();
+        crate::tui::test_support::enter_hunk_diff(&mut state, &local, &gist);
+        // The first hunk grows the Gist side, the second the Local side.
+        for keys in [&[']'][..], &['n', '[']] {
+            for key in keys {
+                state.handle_key(KeyCode::Char(*key));
+            }
+            assert!(!state.hunks_dirty(), "{keys:?}");
+            assert_eq!(
+                state.status.as_deref(),
+                Some("can't stage this hunk: the result would be over the 10 MiB limit"),
+                "{keys:?}"
+            );
+        }
+        // One-shot, and the same hunk can still go the other way.
+        state.handle_key(KeyCode::Char(']'));
+        assert!(state.hunks_dirty());
+        assert_eq!(state.status, None);
     }
 
     #[test]

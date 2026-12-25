@@ -77,9 +77,11 @@ impl Merge {
         }
     }
 
-    pub fn stage(&mut self, to_gist: bool) -> bool {
+    /// Copy the selected hunk to the other side; `Ok(false)` when there is nothing to copy.
+    /// Refused, with the reason, when that side would outgrow the text size limit.
+    pub fn stage(&mut self, to_gist: bool) -> Result<bool, String> {
         let Some(hunk) = self.hunks.get(self.selected) else {
-            return false;
+            return Ok(false);
         };
         let (source, source_range, destination, destination_range) = if to_gist {
             (
@@ -98,8 +100,14 @@ impl Merge {
         };
         let mut result = destination.clone();
         result.replace_range(destination_range, &source[source_range]);
-        if crate::domain::ensure_text_size(result.len() as u64).is_err() || result == *destination {
-            return false;
+        if result == *destination {
+            return Ok(false);
+        }
+        if crate::domain::ensure_text_size(result.len() as u64).is_err() {
+            return Err(format!(
+                "can't stage this hunk: the result would be over the {} MiB limit",
+                crate::domain::MAX_TEXT_FILE_BYTES / (1024 * 1024)
+            ));
         }
         self.undo.push((self.local.clone(), self.gist.clone()));
         if to_gist {
@@ -108,7 +116,7 @@ impl Merge {
             self.local = result;
         }
         self.recompute();
-        true
+        Ok(true)
     }
 
     pub fn undo(&mut self) -> bool {
@@ -303,9 +311,9 @@ mod tests {
             "old\nsame\ngist\nsame\nkeep gist\n",
         );
         assert_eq!(m.hunk_count(), 3);
-        m.stage(true);
+        m.stage(true).unwrap();
         assert_eq!(m.gist, "local\nsame\ngist\nsame\nkeep gist\n");
-        m.stage(false);
+        m.stage(false).unwrap();
         assert_eq!(m.local, "local\nsame\ngist\nsame\nkeep local\n");
         assert!(m.local_dirty() && m.gist_dirty());
         m.undo();
@@ -319,7 +327,7 @@ mod tests {
         let mut m = merge(&format!("甲\n{middle}乙\n"), &format!("一\n{middle}二\n"));
         assert!(m.visible_rows(Some(1)).iter().any(|r| r.omitted > 0));
         m.jump(true);
-        m.stage(true);
+        m.stage(true).unwrap();
         assert_eq!(m.gist, format!("一\n{middle}乙\n"));
     }
 
@@ -334,7 +342,7 @@ mod tests {
         ] {
             for direction in [true, false] {
                 let mut m = merge(local, gist);
-                m.stage(direction);
+                m.stage(direction).unwrap();
                 if direction {
                     assert_eq!(m.gist, local);
                 } else {
@@ -355,10 +363,10 @@ mod tests {
             },
         );
         assert_eq!(m.hunk_count(), 0);
-        assert!(!m.stage(true));
+        assert_eq!(m.stage(true), Ok(false));
         m = merge("a\nsame\nb\n", "x\nsame\ny\n");
-        m.stage(true);
-        m.stage(false);
+        m.stage(true).unwrap();
+        m.stage(false).unwrap();
         m.saved(None, Some(m.gist.clone()));
         assert!(!m.gist_dirty());
         assert!(m.local_dirty());
@@ -372,7 +380,7 @@ mod tests {
         };
         let mut m = Merge::new(Some(String::new()), "\n".into(), policy);
         assert_eq!(m.hunk_count(), 0);
-        assert!(!m.stage(false));
+        assert_eq!(m.stage(false), Ok(false));
         m = merge("a\r\n", "a\n");
         let rows = m.visible_rows(None);
         assert!(rows[0].local.as_ref().unwrap().1.ends_with("[CRLF]"));
