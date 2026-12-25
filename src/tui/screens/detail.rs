@@ -5,6 +5,7 @@ use crate::domain::GistComment;
 use crate::tui::bg::LoopFlow;
 use crate::tui::gist_mutation::MutationRequest;
 use crate::tui::keys::NavAction;
+use crate::tui::render::hints::{register_footer_hints, register_hints};
 use crate::tui::text::comment_lines_count;
 use crate::tui::view_model::ChromeVm;
 use crate::tui::TextInput;
@@ -826,6 +827,16 @@ pub(crate) fn render_gist_detail_vm(
         None
     };
     if chrome.mouse_enabled {
+        if let Some(modal) = edit_modal {
+            // The hints are the modal's title, above the description being typed.
+            let title = ratatui::layout::Rect {
+                height: modal.height.min(1),
+                ..modal
+            };
+            register_hints(frame, layout, title, &["Enter apply", "Esc cancel"]);
+        } else if detail.footer_colored {
+            register_footer_hints(frame, layout, chunks[2], &detail.footer);
+        }
         // When the edit-description modal is open, the close button belongs on it;
         // otherwise it sits on the full-screen detail view's top-right corner.
         let close = crate::tui::render_close_button(
@@ -1968,5 +1979,32 @@ mod tests {
         }
         let d = build_gist_detail_vm(&state);
         assert!(matches!(d.comments, CommentsPaneVm::Empty));
+    }
+
+    /// `[✕]` is painted over the end of the modal's title, which carries the hints: at every
+    /// width all three of its cells must discard the edit, never apply it.
+    #[test]
+    fn the_edit_modals_close_button_outranks_the_hints_it_covers() {
+        use crate::tui::test_support::{paint, painted_at};
+        let mut state = initial_state();
+        detail_mut(&mut state);
+        state.editing_description = true;
+        for width in 30..140 {
+            let (layout, buffer) = paint(&state, width, 30);
+            let (col, row) = painted_at(&buffer, "[✕]");
+            for x in col..col + 3 {
+                assert_eq!(
+                    layout.resolve(x, row),
+                    Some(crate::tui::HitTarget::Close),
+                    "width {width}"
+                );
+            }
+        }
+        let (layout, buffer) = paint(&state, 140, 30);
+        let (col, row) = painted_at(&buffer, "Enter apply");
+        assert!(matches!(
+            layout.resolve(col, row),
+            Some(crate::tui::HitTarget::Key(KeyCode::Enter, _))
+        ));
     }
 }

@@ -353,7 +353,16 @@ applying the stored-versus-absolute rule, saving, and describing what changed. T
   `intercept_all`, and palette row targets carry their original item index.
 - Screen adapters retain domain behavior: resolved row geometry still delegates selection and
   activation to the active screen. The mouse module knows no Gist or navigation policy.
-- `MouseSession` owns facts that survive a frame: previous press identity and divider-drag state.
+- Key hints register `HitTarget::Key` through `src/tui/render/hints.rs`, and a click replays the
+  key through `handle_key_with`, so mouse and keyboard cannot diverge. Regions are found in the
+  *painted* buffer: a wrapped or clipped hint is not clickable rather than misplaced. A new
+  footer or modal calls `register_footer_hints` / `register_hints` after painting.
+- The second press of a double-click reaches a hint only if the first landed on the same hint of
+  the same screen (`MouseSession::repeats_target`), so it cannot answer a confirm it just opened.
+- The "Working…" overlay clears the frame and registers only `HitTarget::CancelTask`, handled in
+  `run_loop` because `Jobs` owns cancellation; it is absent when `bg_task_cancellable` is false.
+- `MouseSession` owns facts that survive a frame: previous press identity, pointer position, and
+  divider-drag state.
   Any key, right-click, release, or background-task takeover calls `interrupt()`; render only asks
   `is_dragging()`.
 - Non-mouse render output belongs in `RenderFeedback`. In particular, comments scroll-to-bottom

@@ -51,7 +51,36 @@ pub(super) fn render(
     let vm = super::build_view_model(state);
     render_screen_vm_with_feedback(frame, state, &vm.screen, &vm.chrome, layout, feedback);
     if let Some(ref msg) = vm.chrome.bg_task_msg {
-        render_loading_overlay(frame, msg, vm.chrome.spinner_frame, &state.settings.theme());
+        // The overlay takes every click, so nothing underneath may stay clickable or hover.
+        layout.clear();
+        let cancel = if state.bg_task_cancellable {
+            vec![crate::tui::screens::confirm::ConfirmKeyVm::new(
+                "Esc", "cancel",
+            )]
+        } else {
+            Vec::new()
+        };
+        let modal = render_loading_overlay(
+            frame,
+            msg,
+            vm.chrome.spinner_frame,
+            &cancel,
+            &state.settings.theme(),
+        );
+        if vm.chrome.mouse_enabled {
+            hints::register_cancel_hint(frame, layout, modal, &cancel);
+        }
+    }
+    if vm.chrome.mouse_enabled {
+        let hovered = state
+            .mouse_session
+            .pointer()
+            .and_then(|(col, row)| layout.hovered_hint(col, row));
+        if let Some(rect) = hovered {
+            frame
+                .buffer_mut()
+                .set_style(rect, Style::default().add_modifier(Modifier::REVERSED));
+        }
     }
 }
 
@@ -105,6 +134,7 @@ pub(crate) fn render_screen_vm(
 
 mod chrome;
 mod diff_view;
+pub(crate) mod hints;
 pub(crate) mod labels;
 pub(crate) mod list_pane;
 pub(crate) mod text_fit;

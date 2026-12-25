@@ -3,6 +3,7 @@
 
 use crate::tui::bg::LoopFlow;
 use crate::tui::gist_content::{ContentLookup, GistContentStore};
+use crate::tui::render::hints::register_footer_hints;
 use crate::tui::view_model::ChromeVm;
 use crate::tui::{AppState, HelpTopic, HitTarget, KeyOutcome, MouseFrame};
 use crossterm::event::KeyCode;
@@ -232,6 +233,9 @@ pub(crate) fn render_preview_vm(
         &state.settings.theme(),
     );
     if chrome.mouse_enabled {
+        if preview.footer_colored {
+            register_footer_hints(frame, layout, chunks[1], &preview.footer);
+        }
         let close = crate::tui::render_close_button(frame, area, &state.settings.theme());
         layout.register(HitTarget::Close, close);
     }

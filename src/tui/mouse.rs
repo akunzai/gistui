@@ -1,6 +1,9 @@
 //! Mouse hit registration, target resolution, and cross-frame gesture state.
 
+use super::Screen;
+use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::layout::Rect;
+use std::mem::Discriminant;
 
 /// A clickable list pane recorded after ratatui has chosen its scroll offset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +77,10 @@ impl RowTarget {
 pub enum HitTarget {
     PaletteClose,
     Close,
+    /// A painted key hint (footer, confirm modal, inline editor). Clicking it is pressing it.
+    Key(KeyCode, KeyModifiers),
+    /// `Esc  cancel` on the "Working…" overlay. The event loop owns it: only `Jobs` can cancel.
+    CancelTask,
     Repo,
     TopGists,
     TopPins,
@@ -131,6 +138,19 @@ impl MouseFrame {
         })
     }
 
+    /// The painted hint under the pointer, for the hover highlight. Goes through `resolve`, so
+    /// a hint underneath the palette does not light up.
+    pub fn hovered_hint(&self, col: u16, row: u16) -> Option<Rect> {
+        let target = self.resolve(col, row)?;
+        if !matches!(target, HitTarget::Key(..) | HitTarget::CancelTask) {
+            return None;
+        }
+        self.hits.iter().find_map(|hit| match *hit {
+            HitRegion::Rect(t, rect) if t == target && point_in(rect, col, row) => Some(rect),
+            _ => None,
+        })
+    }
+
     /// Resolve the semantic pane/index target at `(col, row)`, considering only
     /// `register_pane` hits — never `Divider` or other whole-body `Rect` hits, which
     /// register far wider than their visual grab zone and would otherwise mask every
@@ -174,15 +194,17 @@ fn priority(target: &HitTarget) -> u8 {
     match target {
         HitTarget::PaletteClose => 0,
         HitTarget::Close => 1,
-        HitTarget::Repo => 2,
-        HitTarget::TopGists => 3,
-        HitTarget::TopPins => 4,
-        HitTarget::TopConfig => 5,
-        HitTarget::TopHelp => 6,
-        HitTarget::DetailFilesTab | HitTarget::DetailCommentsTab => 7,
-        HitTarget::CommentsLoadOlder => 8,
-        HitTarget::Divider(_) => 9,
-        HitTarget::Row(_) => 10,
+        // Strictly below `Close`: `[✕]` is painted over the end of a title that carries hints.
+        HitTarget::Key(..) | HitTarget::CancelTask => 2,
+        HitTarget::Repo => 3,
+        HitTarget::TopGists => 4,
+        HitTarget::TopPins => 5,
+        HitTarget::TopConfig => 6,
+        HitTarget::TopHelp => 7,
+        HitTarget::DetailFilesTab | HitTarget::DetailCommentsTab => 8,
+        HitTarget::CommentsLoadOlder => 9,
+        HitTarget::Divider(_) => 10,
+        HitTarget::Row(_) => 11,
     }
 }
 
@@ -203,6 +225,8 @@ pub enum PressKind {
 pub struct MouseSession {
     last_press: Option<(u16, u16)>,
     divider_drag: bool,
+    pointer: Option<(u16, u16)>,
+    pressed: Option<(Option<HitTarget>, Discriminant<Screen>)>,
 }
 
 impl MouseSession {
@@ -214,6 +238,27 @@ impl MouseSession {
         };
         self.last_press = Some((col, row));
         kind
+    }
+
+    /// Record what this press landed on. Returns whether the previous press landed on the same
+    /// target of the same screen: the second half of a double-click must not press a hint that
+    /// the first half only just brought up under the pointer.
+    pub fn repeats_target(&mut self, target: Option<HitTarget>, screen: &Screen) -> bool {
+        let now = (target, std::mem::discriminant(screen));
+        self.pressed.replace(now) == Some(now)
+    }
+
+    /// Drop the recorded press, so one that was refused cannot make the next one a repeat.
+    pub fn forget_target(&mut self) {
+        self.pressed = None;
+    }
+
+    pub fn point_at(&mut self, col: u16, row: u16) {
+        self.pointer = Some((col, row));
+    }
+
+    pub fn pointer(&self) -> Option<(u16, u16)> {
+        self.pointer
     }
 
     pub fn begin_divider_drag(&mut self) {

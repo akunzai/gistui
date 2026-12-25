@@ -2,6 +2,7 @@
 //! file (issue #287, Phase 2).
 
 use crate::tui::keys::{apply_list_cursor_nav, NavAction};
+use crate::tui::render::hints::{register_footer_hints, register_hints};
 use crate::tui::render::list_pane::{
     render_list_pane, ListPaneEmpty, ListPaneVm, RowEmphasis, RowVm,
 };
@@ -410,6 +411,16 @@ pub(crate) fn render_pins_vm(
         );
     }
     if chrome.mouse_enabled {
+        if pins.filtering {
+            // The hints are the footer's title, above the query being typed.
+            let title = ratatui::layout::Rect {
+                height: chunks[1].height.min(1),
+                ..chunks[1]
+            };
+            register_hints(frame, layout, title, &["Enter apply", "Esc clear"]);
+        } else if pins.footer_colored {
+            register_footer_hints(frame, layout, chunks[1], &pins.footer);
+        }
         let close = crate::tui::render_close_button(frame, area, &state.settings.theme());
         layout.register(HitTarget::Close, close);
     }

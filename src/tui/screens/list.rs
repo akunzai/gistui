@@ -3,6 +3,7 @@
 
 use crate::ranking::MatchMark;
 use crate::tui::keys::{apply_filter_edit, diff_pair_previewable, FilterKey, NavAction};
+use crate::tui::render::hints::{register_footer_hints, register_hints};
 use crate::tui::render::list_pane::{
     highlight_pane_divider, render_list_pane, ListPaneEmpty, ListPaneVm, RowEmphasis, RowVm,
     MIN_PANE_CELLS,
@@ -883,6 +884,10 @@ pub(crate) fn render_list_vm(
                 &state.settings.theme(),
                 layout,
             );
+            if chrome.mouse_enabled {
+                let hints = ["Tab next pane", "Enter apply", "Esc clear"];
+                register_hints(frame, layout, chunks[1], &hints);
+            }
         }
         _ => {
             crate::tui::render_footer(
@@ -894,6 +899,12 @@ pub(crate) fn render_list_vm(
                 crate::tui::keymap::for_screen(&state.screen),
                 &state.settings.theme(),
             );
+            if chrome.mouse_enabled && footer_is_command {
+                register_footer_hints(frame, layout, chunks[1], &footer_body);
+            } else if chrome.mouse_enabled && state.quit_armed {
+                // The armed-quit status stands where the hint was, so it carries the second press.
+                register_hints(frame, layout, chunks[1], &["q or Esc again to quit"]);
+            }
         }
     }
 }

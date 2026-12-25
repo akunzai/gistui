@@ -544,6 +544,11 @@ pub enum MouseInput {
     },
     /// Left button released, ending any drag in progress.
     Release,
+    /// Pointer moved with no button held; drives the hint hover highlight.
+    Move {
+        col: u16,
+        row: u16,
+    },
 }
 
 /// Revision-history state — carried on [`Screen::Revisions`] (issue #242).
@@ -752,6 +757,8 @@ pub struct AppState {
     pub editing_description: bool,
     pub description_input: TextInput,
     pub bg_task_msg: Option<String>,
+    /// Whether Esc may cancel the running background task. A gist mutation may not (#478).
+    pub bg_task_cancellable: bool,
     /// Generation token for the in-flight `spawn_bg` task. Bumped on spawn and on
     /// cancel; absorb ignores outcomes stamped with an older id (issue #221).
     pub bg_task_generation: u64,
@@ -1743,6 +1750,7 @@ pub fn initial_state() -> AppState {
         editing_description: false,
         description_input: TextInput::default(),
         bg_task_msg: None,
+        bg_task_cancellable: true,
         bg_task_generation: 0,
         quit_armed: false,
         nav_stack: Vec::new(),
