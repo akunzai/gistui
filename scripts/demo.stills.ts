@@ -17,6 +17,8 @@ export default defineVideo(
     output: join(castDir, "stills.txt"),
     cast: join(castDir, "stills.cast"),
     theme: "tokyo-night",
+    // Twice the pixels, for HiDPI; tcut 1.4 renders at 1 when this is unset.
+    scale: 2,
     cols: 100,
     rows: 10,
     shadow: true,
