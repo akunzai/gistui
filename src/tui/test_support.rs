@@ -319,3 +319,41 @@ pub(super) fn idle_jobs() -> super::bg::Jobs {
 pub(super) fn recording_jobs() -> (super::bg::Jobs, super::bg::RecordedActionJobs) {
     super::bg::Jobs::recording(&crate::domain::GistCatalog::default())
 }
+
+/// Paint one full frame, hover and overlays included, as the event loop does.
+pub(super) fn paint(
+    state: &AppState,
+    width: u16,
+    height: u16,
+) -> (MouseFrame, ratatui::buffer::Buffer) {
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+    let mut layout = MouseFrame::default();
+    let mut feedback = render::RenderFeedback::default();
+    terminal
+        .draw(|frame| render::render(frame, state, &mut layout, &mut feedback))
+        .unwrap();
+    (layout, terminal.backend().buffer().clone())
+}
+
+/// Where `text` is painted: the lowest row holding it, and its first column there. Rows are
+/// assumed to hold only single-width symbols up to the match.
+pub(super) fn painted_at(buffer: &ratatui::buffer::Buffer, text: &str) -> (u16, u16) {
+    (0..buffer.area.height)
+        .rev()
+        .find_map(|y| {
+            let row: String = (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect();
+            let byte = row.find(text)?;
+            Some((row[..byte].chars().count() as u16, y))
+        })
+        .unwrap_or_else(|| panic!("{text:?} is not painted"))
+}
+
+/// Paint at 140x30 and single-click the first cell of `text`.
+pub(super) fn click_painted(state: &mut AppState, text: &str) -> KeyOutcome {
+    let (layout, buffer) = paint(state, 140, 30);
+    let (col, row) = painted_at(&buffer, text);
+    state.handle_mouse(MouseInput::Click { col, row }, &layout)
+}

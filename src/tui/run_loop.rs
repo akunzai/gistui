@@ -99,9 +99,6 @@ pub(super) fn run_loop(
                 state.handle_key_with(key.code, key.modifiers)
             }
             Event::Mouse(m) if state.settings.mouse_enabled() => {
-                if state.bg_task_msg.is_some() {
-                    continue; // ignore mouse while a background task overlay is up, mirroring keys
-                }
                 let input = match m.kind {
                     MouseEventKind::ScrollUp => Some(super::MouseInput::ScrollUp),
                     MouseEventKind::ScrollDown => Some(super::MouseInput::ScrollDown),
@@ -132,8 +129,28 @@ pub(super) fn run_loop(
                             row: m.row,
                         })
                     }
+                    MouseEventKind::Moved => Some(super::MouseInput::Move {
+                        col: m.column,
+                        row: m.row,
+                    }),
                     _ => None,
                 };
+                if state.bg_task_msg.is_some() {
+                    // The overlay swallows the mouse as it does keys, bar its own cancel hint.
+                    // Only a fresh click: the second half of a double-click started the task.
+                    match input {
+                        Some(super::MouseInput::Click { col, row })
+                            if mouse_layout.resolve(col, row) == Some(HitTarget::CancelTask) =>
+                        {
+                            jobs.cancel_action(&mut state);
+                        }
+                        Some(super::MouseInput::Move { col, row }) => {
+                            state.mouse_session.point_at(col, row);
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
                 match input {
                     Some(i) => state.handle_mouse(i, &mouse_layout),
                     None => KeyOutcome::None,

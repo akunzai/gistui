@@ -3,6 +3,7 @@
 
 use crate::tui::bg::LoopFlow;
 use crate::tui::gist_mutation::MutationRequest;
+use crate::tui::render::hints::register_hints;
 use crate::tui::render::{gist_info_line, unix_now};
 use crate::tui::screens::diff::DiffVm;
 use crate::tui::{
@@ -58,6 +59,11 @@ impl ConfirmKeyVm {
             key,
             label: label.into(),
         }
+    }
+
+    /// The key and its label exactly as `confirm_key_rows` paints them.
+    pub(crate) fn painted(&self) -> String {
+        format!("{}  {}", self.key, self.label)
     }
 
     /// Cells the key column plus its label occupy, before any gutter.
@@ -616,6 +622,15 @@ pub(crate) fn render_confirm_vm(
         ),
     };
     if chrome.mouse_enabled {
+        let keys: Vec<String> = match &confirm.kind {
+            ConfirmModalKind::DescriptionInput { keys, .. } => keys.iter().collect::<Vec<_>>(),
+            ConfirmModalKind::Prompt(prompt) => prompt.keys.iter().chain(&prompt.options).collect(),
+        }
+        .into_iter()
+        .map(ConfirmKeyVm::painted)
+        .collect();
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        register_hints(frame, layout, modal, &keys);
         // Put the close button on the modal box itself, not the full-screen corner.
         let close = crate::tui::render::render_close_button(frame, modal, &state.settings.theme());
         layout.register(HitTarget::Close, close);
@@ -1766,5 +1781,86 @@ mod tests {
             }
             other => panic!("expected CompactGist bg, got {other:?}"),
         }
+    }
+
+    fn delete_action() -> PendingAction {
+        PendingAction::Delete {
+            gist_id: "g1".into(),
+            label: "my config".into(),
+        }
+    }
+
+    #[test]
+    fn clicking_a_confirm_key_resolves_the_modal() {
+        use crate::tui::test_support::click_painted;
+        let mut state = initial_state();
+        set_pending(&mut state, delete_action());
+        // Outside the modal, and on its question: nothing.
+        assert_eq!(click_painted(&mut state, "my config"), KeyOutcome::None);
+        let (layout, _) = crate::tui::test_support::paint(&state, 140, 30);
+        state.handle_mouse(MouseInput::Click { col: 1, row: 28 }, &layout);
+        assert!(state.screen.is_confirm());
+
+        let mut by_key = state.clone();
+        assert_eq!(
+            click_painted(&mut state, "y  delete"),
+            by_key.handle_key(KeyCode::Char('y'))
+        );
+        click_painted(&mut state, "n  cancel");
+        assert!(!state.screen.is_confirm());
+    }
+
+    /// Every key a confirm offers is clickable, whichever action it asks about.
+    #[test]
+    fn upload_toggles_and_create_steps_are_clickable() {
+        use crate::tui::test_support::click_painted;
+        let mut state = initial_state();
+        set_pending(
+            &mut state,
+            PendingAction::Upload(Box::new(crate::tui::UploadDraft::fixture(
+                "g1",
+                "a.json",
+                PathBuf::from("a.json"),
+            ))),
+        );
+        let before = state.upload_draft_mut().unwrap().json_sort;
+        click_painted(&mut state, "s  sort");
+        assert_ne!(state.upload_draft_mut().unwrap().json_sort, before);
+
+        let mut state = state_ready_to_create();
+        state.handle_key(KeyCode::Char('n'));
+        assert!(state.editing_description);
+        click_painted(&mut state, "Enter  next");
+        assert!(!state.editing_description);
+        assert!(matches!(
+            click_painted(&mut state, "p  public"),
+            KeyOutcome::Mutation(MutationRequest::Create { public: true, .. })
+        ));
+    }
+
+    /// The second half of a double-click must not answer a confirm the first half opened, but
+    /// two quick clicks on the same key are two presses.
+    #[test]
+    fn a_double_click_only_presses_a_key_it_started_on() {
+        use crate::tui::test_support::{paint, painted_at};
+        let mut state = initial_state();
+        let (list_layout, _) = paint(&state, 140, 30);
+        let mut confirm = initial_state();
+        set_pending(&mut confirm, delete_action());
+        let (_, buffer) = paint(&confirm, 140, 30);
+        let (col, row) = painted_at(&buffer, "y  delete");
+
+        state.handle_mouse(MouseInput::Click { col, row }, &list_layout);
+        set_pending(&mut state, delete_action());
+        let (layout, _) = paint(&state, 140, 30);
+        let second = MouseInput::DoubleClick { col, row };
+        assert_eq!(state.handle_mouse(second, &layout), KeyOutcome::None);
+        // Nor does a third rapid press.
+        assert_eq!(state.handle_mouse(second, &layout), KeyOutcome::None);
+        state.handle_mouse(MouseInput::Click { col, row }, &layout);
+        assert!(matches!(
+            state.handle_mouse(second, &layout),
+            KeyOutcome::Mutation(_)
+        ));
     }
 }

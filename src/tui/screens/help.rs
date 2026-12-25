@@ -337,6 +337,8 @@ Mouse (on by default; disable with mouse = false in config or --no-mouse)
   Dbl-click  open the clicked row (diff / detail / pin diff / preview)
   Divider    drag the line between the two List panes to resize them; double-click
              it to restore the default 40/60 (resets on every launch)
+  Key hints  click a key in the footer or a confirm to press it (n/N, y/Y: click the
+             letter); the hint under the pointer is highlighted
   Tab click  switch Files / Comments on the Gist details screen
   [✕] btn    close / go back on any pop-up screen
   Top bar    click (g)ists / (P)ins / (C)onfig / (?)Help (top-right, every screen)
@@ -544,6 +546,16 @@ pub(crate) fn render_help_vm(
                         offset: list_state.offset(),
                     },
                     items.len(),
+                );
+                let title = Rect {
+                    height: area.height.min(1),
+                    ..area
+                };
+                crate::tui::render::hints::register_hints(
+                    frame,
+                    layout,
+                    title,
+                    &["Enter", "Esc back"],
                 );
             }
         }

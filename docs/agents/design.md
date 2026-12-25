@@ -121,6 +121,9 @@ line: the question and its consequence come first, then a blank row, then the ke
   row beneath the actions, in the same columns.
 - Keys that do not all fit one row are packed onto further rows, never word-wrapped: a key
   separated from its own verb is worse than a taller modal.
+- A hint naming a key to press is also a click target, in a confirm and in a footer alike, and
+  highlights under the pointer. Arrows are not: the wheel does that. One click acts, destructive or not: the confirm is the safeguard. A click
+  outside the modal does nothing.
 - Every confirm is the same width, so the two steps of one action do not resize between
   keystrokes.
 

@@ -397,9 +397,6 @@ pub(super) struct Jobs {
     /// open (a detached thread never runs its drops).
     upload_edit_scratch: Option<crate::temp_dir::ScratchDir>,
     action: ActionRx,
-    /// Whether the in-flight action may be cancelled with Esc: reads yes, gist mutations no
-    /// (#478).
-    action_cancellable: bool,
     action_spawner: Box<dyn ActionSpawner>,
     /// External-command boundary handed to worker closures that need one. Production
     /// injects [`SystemRunner`]; tests inject a scripted runner (issue #430). Consumed by
@@ -454,7 +451,6 @@ impl Jobs {
             upload_edit_watch: None,
             upload_edit_scratch: None,
             action: None,
-            action_cancellable: true,
             action_spawner,
             runner,
         }
@@ -525,7 +521,7 @@ impl Jobs {
     {
         let generation = state.begin_bg_task();
         state.bg_task_msg = Some(spec.progress.clone());
-        self.action_cancellable = !spec.kind.is_gist_mutation();
+        state.bg_task_cancellable = !spec.kind.is_gist_mutation();
         let run = Box::new(move || {
             let value = run();
             let boxed: ActionApply = Box::new(move |state: &mut AppState| apply(value, state));
@@ -578,7 +574,7 @@ impl Jobs {
     /// cannot mutate state. A gist mutation is not cancellable (#478): it keeps running, its
     /// result still applies, and the status says so.
     pub(super) fn cancel_action(&mut self, state: &mut AppState) {
-        if !self.action_cancellable {
+        if !state.bg_task_cancellable {
             state.set_status("can't cancel — waiting for GitHub");
             return;
         }
@@ -935,7 +931,6 @@ mod tests {
             upload_edit_watch: None,
             upload_edit_scratch: None,
             action: None,
-            action_cancellable: true,
             action_spawner: Box::new(ThreadActionSpawner),
             runner: crate::tui::test_support::no_runner(),
         }

@@ -213,6 +213,26 @@ impl AppState {
             self.mouse_session.interrupt();
             return KeyOutcome::None;
         }
+        if let MouseInput::Move { col, row } = input {
+            self.mouse_session.point_at(col, row);
+            return KeyOutcome::None;
+        }
+        if let MouseInput::Click { col, row } | MouseInput::DoubleClick { col, row } = input {
+            let target = layout.resolve(col, row);
+            let repeats = self.mouse_session.repeats_target(target, &self.screen);
+            if matches!(input, MouseInput::DoubleClick { .. })
+                && matches!(target, Some(HitTarget::Key(..)))
+                && !repeats
+            {
+                self.mouse_session.forget_target();
+                return KeyOutcome::None;
+            }
+            // The task ended after the overlay was painted. Its result is not on screen yet, so
+            // this click must not go on to dismiss it.
+            if target == Some(HitTarget::CancelTask) {
+                return KeyOutcome::None;
+            }
+        }
         if matches!(input, MouseInput::RightClick { .. }) {
             self.mouse_session.interrupt();
         }
@@ -223,8 +243,10 @@ impl AppState {
                 }
                 MouseInput::RightClick { .. } => KeyOutcome::None,
                 // The palette overlays the panes, so a drag underneath it resizes nothing.
-                // `Release` never reaches here — it returns at the top of the function.
-                MouseInput::Drag { .. } | MouseInput::Release => KeyOutcome::None,
+                // `Release` and `Move` never reach here — they return at the top of the function.
+                MouseInput::Drag { .. } | MouseInput::Release | MouseInput::Move { .. } => {
+                    KeyOutcome::None
+                }
                 MouseInput::ScrollUp | MouseInput::ScrollDown => {
                     let action = if matches!(input, MouseInput::ScrollUp) {
                         NavAction::Up
@@ -240,12 +262,12 @@ impl AppState {
         }
         match input {
             // Divider geometry is only registered on the List screen, so this is a no-op
-            // everywhere else. `Release` was handled above.
+            // everywhere else. `Release` and `Move` were handled above.
             MouseInput::Drag { col } => {
                 self.drag_split_divider(col, layout);
                 KeyOutcome::None
             }
-            MouseInput::Release => KeyOutcome::None,
+            MouseInput::Release | MouseInput::Move { .. } => KeyOutcome::None,
             MouseInput::RightClick { col, row } => {
                 if self.palette_blocked() {
                     return KeyOutcome::None;
@@ -268,6 +290,12 @@ impl AppState {
             MouseInput::Click { col, row } => {
                 if let Some(outcome) = self.activate_global_mouse_target(col, row, layout) {
                     return outcome;
+                }
+                // A status replaces the footer's hints until it is dismissed, so a click has to
+                // dismiss it as any key does. Confirm keeps its own: it says why `y` failed.
+                if !self.screen.is_confirm() {
+                    self.status = None;
+                    self.quit_armed = false;
                 }
                 if self.grab_split_divider(col, row, layout) {
                     return KeyOutcome::None;
@@ -299,6 +327,7 @@ impl AppState {
     ) -> Option<KeyOutcome> {
         match layout.resolve(col, row)? {
             HitTarget::Close => Some(self.handle_key_with(KeyCode::Esc, KeyModifiers::NONE)),
+            HitTarget::Key(code, modifiers) => Some(self.handle_key_with(code, modifiers)),
             HitTarget::Repo => Some(KeyOutcome::OpenRepoUrl {
                 url: env!("CARGO_PKG_REPOSITORY").to_string(),
             }),
@@ -322,7 +351,10 @@ impl AppState {
                 self.click_detail_tab(col, row, layout)
             }
             HitTarget::CommentsLoadOlder => self.click_comments_load_older(col, row, layout),
-            HitTarget::PaletteClose | HitTarget::Divider(_) | HitTarget::Row(_) => None,
+            HitTarget::PaletteClose
+            | HitTarget::CancelTask
+            | HitTarget::Divider(_)
+            | HitTarget::Row(_) => None,
         }
     }
 }
@@ -529,8 +561,9 @@ impl AppState {
 mod tests {
     use super::*;
     use crate::tui::test_support::{
-        detail_mut, pins_ref, pins_state_with_long_home_path, set_diff_body, set_diff_scroll,
-        set_pending, state_with_gists, state_with_selection, state_with_two_gists,
+        click_painted, detail_mut, paint, painted_at, pins_ref, pins_state_with_long_home_path,
+        set_diff_body, set_diff_scroll, set_pending, state_with_gists, state_with_selection,
+        state_with_two_gists,
     };
 
     use crossterm::event::KeyCode;
@@ -884,5 +917,130 @@ mod tests {
             KeyOutcome::None
         );
         assert!(!state.mouse_session.is_dragging());
+    }
+
+    #[test]
+    fn clicking_a_footer_hint_presses_its_key() {
+        let mut state = initial_state();
+        click_painted(&mut state, "P pins");
+        assert!(state.screen.is_pins());
+        click_painted(&mut state, "/ filter");
+        assert!(state.pins().unwrap().filtering);
+        click_painted(&mut state, "Esc clear");
+        assert!(!state.pins().unwrap().filtering);
+        // The label belongs to the hint as much as the key does.
+        click_painted(&mut state, "back");
+        assert!(matches!(state.screen, Screen::List));
+        // Navigation hints have no single key to press.
+        let (layout, buffer) = paint(&state, 140, 30);
+        let (col, row) = painted_at(&buffer, "↑↓ move");
+        assert_eq!(layout.resolve(col, row), None);
+    }
+
+    #[test]
+    fn list_filter_hints_are_clickable_after_the_query() {
+        let mut state = initial_state();
+        state.handle_key(KeyCode::Char('/'));
+        for c in "Esc clear".chars() {
+            state.handle_key(KeyCode::Char(c));
+        }
+        let (layout, buffer) = paint(&state, 140, 30);
+        // The typed text is not a hint; the real one further right is.
+        let (col, row) = painted_at(&buffer, "Esc clear");
+        assert_eq!(layout.resolve(col, row), None);
+        click_painted(&mut state, "Enter apply");
+        assert!(!state.filtering);
+    }
+
+    #[test]
+    fn a_click_dismisses_a_status_so_the_hints_come_back() {
+        let mut state = initial_state();
+        state.set_status("Downloaded notes.txt");
+        click_painted(&mut state, "Downloaded");
+        assert_eq!(state.status, None);
+        let (_, buffer) = paint(&state, 140, 30);
+        painted_at(&buffer, "d download");
+    }
+
+    #[test]
+    fn hints_under_the_palette_or_a_running_task_are_dead() {
+        let mut state = initial_state();
+        let (_, buffer) = paint(&state, 140, 30);
+        let (col, row) = painted_at(&buffer, "P pins");
+
+        state.open_palette_menu(Some((0, 0)));
+        let (layout, _) = paint(&state, 140, 30);
+        assert_eq!(layout.resolve(col, row), None);
+        state.close_palette();
+
+        state.bg_task_msg = Some("Fetching…".into());
+        let (layout, buffer) = paint(&state, 140, 30);
+        assert_eq!(layout.resolve(col, row), None);
+        let (col, row) = painted_at(&buffer, "Esc  cancel");
+        assert_eq!(layout.resolve(col, row), Some(HitTarget::CancelTask));
+
+        // #478: a gist mutation cannot be cancelled, so nothing offers it.
+        state.bg_task_cancellable = false;
+        let (_, buffer) = paint(&state, 140, 30);
+        let text: String = buffer.content().iter().map(|c| c.symbol()).collect();
+        assert!(text.contains("Fetching…") && !text.contains("Esc  cancel"));
+    }
+
+    #[test]
+    fn hovering_a_hint_highlights_it_and_only_it() {
+        use ratatui::style::Modifier;
+        let mut state = initial_state();
+        let (layout, buffer) = paint(&state, 140, 30);
+        let (col, row) = painted_at(&buffer, "P pins");
+        state.handle_mouse(MouseInput::Move { col, row }, &layout);
+        let (_, buffer) = paint(&state, 140, 30);
+        let lit = |x: u16| buffer[(x, row)].modifier.contains(Modifier::REVERSED);
+        assert!((col..col + 6).all(lit));
+        assert!(!lit(col - 1) && !lit(col + 6));
+    }
+
+    #[test]
+    fn no_hint_is_registered_with_the_mouse_off() {
+        let mut state = initial_state();
+        state.settings.adjust(ConfigField::Mouse, true);
+        assert!(!state.settings.mouse_enabled());
+        let (layout, buffer) = paint(&state, 140, 30);
+        let (col, row) = painted_at(&buffer, "P pins");
+        assert_eq!(layout.resolve(col, row), None);
+    }
+
+    #[test]
+    fn a_click_on_a_finished_tasks_overlay_keeps_its_result() {
+        let mut state = initial_state();
+        state.bg_task_msg = Some("Fetching…".into());
+        let (layout, buffer) = paint(&state, 140, 30);
+        let (col, row) = painted_at(&buffer, "Esc  cancel");
+        state.bg_task_msg = None;
+        state.set_status("fetch failed");
+        state.handle_mouse(MouseInput::Click { col, row }, &layout);
+        assert_eq!(state.status.as_deref(), Some("fetch failed"));
+    }
+
+    #[test]
+    fn quitting_with_the_mouse_takes_two_hints() {
+        let mut state = initial_state();
+        assert_eq!(click_painted(&mut state, "Esc/q back"), KeyOutcome::None);
+        assert_eq!(
+            click_painted(&mut state, "q or Esc again"),
+            KeyOutcome::Quit
+        );
+    }
+
+    #[test]
+    fn settings_and_help_index_hints_are_clickable() {
+        let mut state = initial_state();
+        state.open_config();
+        click_painted(&mut state, "Esc close");
+        assert!(matches!(state.screen, Screen::List));
+        state.open_help();
+        state.handle_key(KeyCode::Tab);
+        assert!(state.help().unwrap().index_open);
+        click_painted(&mut state, "Enter");
+        assert!(!state.help().unwrap().index_open);
     }
 }

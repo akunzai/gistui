@@ -196,6 +196,12 @@ pub(crate) fn render_config_vm(
         .highlight_symbol("▸ ");
     frame.render_stateful_widget(list, chunks[0], &mut list_state);
     if chrome.mouse_enabled {
+        let bottom = ratatui::layout::Rect {
+            y: chunks[0].bottom().saturating_sub(1),
+            height: chunks[0].height.min(1),
+            ..chunks[0]
+        };
+        crate::tui::render::hints::register_hints(frame, layout, bottom, &["Esc close"]);
         let close = crate::tui::render_close_button(frame, chunks[0], &state.settings.theme());
         layout.register(HitTarget::Close, close);
         layout.register_pane(

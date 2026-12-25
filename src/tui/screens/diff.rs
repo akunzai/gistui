@@ -2,6 +2,7 @@
 //! colocated in one file (issue #287, Phase 2; issue #383).
 
 use crate::tui::bg::LoopFlow;
+use crate::tui::render::hints::register_footer_hints;
 use crate::tui::view_model::ChromeVm;
 use crate::tui::{AppState, ConfigField, HelpTopic, HitTarget, KeyOutcome, PendingAction};
 use crossterm::event::KeyCode;
@@ -528,6 +529,9 @@ pub(crate) fn render_diff_vm(
         &state.settings.theme(),
     );
     if chrome.mouse_enabled {
+        if diff.footer_colored {
+            register_footer_hints(frame, layout, chunks[1], &diff.footer);
+        }
         let close = crate::tui::render_close_button(frame, area, &state.settings.theme());
         layout.register(HitTarget::Close, close);
     }

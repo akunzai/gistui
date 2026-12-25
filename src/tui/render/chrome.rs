@@ -570,25 +570,6 @@ pub(crate) fn render_confirm_input_modal(
     rect
 }
 
-pub(crate) fn render_centered_modal(
-    frame: &mut Frame,
-    title: &str,
-    body: &str,
-    border: Color,
-    theme: &Theme,
-) -> Rect {
-    let rect = centered_modal_rect(frame.area(), body);
-    frame.render_widget(Clear, rect);
-    frame.render_widget(
-        Paragraph::new(body.to_string())
-            .style(theme.base_style())
-            .wrap(Wrap { trim: true })
-            .block(modal_block(title, rect.width, border, theme)),
-        rect,
-    );
-    rect
-}
-
 /// Centered modal whose body is an active text input (`prefix` + text-with-cursor +
 /// `suffix`), so the description editor shows the caret at its real position.
 pub(crate) fn render_centered_modal_input(
@@ -673,15 +654,21 @@ pub(crate) fn palette_row_spans(
     ])
 }
 
-/// A centered "Working…" box shown while a blocking `gh` action runs.
+/// A centered "Working…" box shown while a blocking `gh` action runs, returning its rect.
+/// `keys` is empty when the action cannot be cancelled (#478), so no hint promises it can.
 pub(crate) fn render_loading_overlay(
     frame: &mut Frame,
     msg: &str,
     spinner_frame: usize,
+    keys: &[crate::tui::screens::confirm::ConfirmKeyVm],
     theme: &Theme,
-) {
-    let body = format!("{} {msg}", spinner_glyph(spinner_frame));
-    render_centered_modal(frame, "Working…", &body, theme.accent, theme);
+) -> Rect {
+    let prompt = crate::tui::screens::confirm::ConfirmPromptVm {
+        question: format!("{} {msg}", spinner_glyph(spinner_frame)),
+        keys: keys.to_vec(),
+        ..Default::default()
+    };
+    render_confirm_modal(frame, "Working…", &prompt, None, theme.accent, theme)
 }
 
 // Shared styled-span horizontal scrolling.
