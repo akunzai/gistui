@@ -9,6 +9,8 @@ export default defineVideo(
     output: "website/demo.gif",
     cast: join(castDir, "demo.cast"),
     theme: "tokyo-night",
+    // Twice the pixels, for HiDPI; tcut 1.4 renders at 1 when this is unset.
+    scale: 2,
     cols: 100,
     rows: 30,
     fps: 18,
