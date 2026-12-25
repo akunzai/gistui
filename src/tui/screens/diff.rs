@@ -406,7 +406,7 @@ pub(crate) fn diff_footer(state: &AppState) -> String {
         let actions = if merge.dirty() {
             "s save · z undo"
         } else {
-            "d download · u upload · R reload"
+            "d download · u upload  ·  R reload"
         };
         return format!("{hunk}  ·  n/N hunks  ·  [ to Local  ·  ] to Gist  ·  {actions}  ·  {wrap}  ·  {context}  ·  {back}");
     }
@@ -979,6 +979,17 @@ mod tests {
                 diff.merge.as_ref().unwrap().selected,
             );
         assert!(usize::from(diff.body.scroll) < geometry.rows().len());
+    }
+
+    /// Reload is its own item, so a line with no room for it still offers the sync keys (#640).
+    #[test]
+    fn a_hundred_columns_still_offer_download_and_upload() {
+        let mut state = initial_state();
+        crate::tui::test_support::enter_hunk_diff(&mut state, "local\n", "gist\n");
+        let (_, buffer) = crate::tui::test_support::paint(&state, 100, 30);
+        let text: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
+        assert!(text.contains("d download · u upload"));
+        assert!(text.contains("Esc/q back"));
     }
 
     #[test]
