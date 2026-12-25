@@ -5,8 +5,7 @@ use crate::tui::keys::NavAction;
 use crate::tui::render::screen_frame::render_screen_frame;
 use crate::tui::view_model::ChromeVm;
 use crate::tui::{
-    AppState, ConfigField, HelpTopic, KeyOutcome, MouseFrame, PaneHit, PaneTarget, RowTarget,
-    Screen,
+    AppState, ConfigField, KeyOutcome, MouseFrame, PaneHit, PaneTarget, RowTarget, Screen,
 };
 use crossterm::event::KeyCode;
 use ratatui::{
@@ -23,12 +22,6 @@ pub(crate) struct ConfigVm {
     pub rows: Vec<String>,
     pub selected: usize,
     pub status: Option<String>,
-}
-
-pub(crate) const HELP_TOPIC: HelpTopic = HelpTopic::Config;
-
-pub(crate) fn help_topic() -> HelpTopic {
-    HELP_TOPIC
 }
 
 pub(crate) fn wheel_step() -> usize {
@@ -65,7 +58,6 @@ impl AppState {
                     return outcome;
                 }
             }
-            KeyCode::Char('?') => self.open_help(),
             _ => {}
         }
         KeyOutcome::None

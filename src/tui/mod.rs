@@ -833,12 +833,15 @@ impl AppState {
             .and_then(|ext| ext.to_str())
             .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
     }
-    /// True when List, Pins, or the Gists manager has an active filter query (issue #319).
-    /// Centralizes the 3-way guard that was duplicated across `keys.rs` and `palette.rs`.
+    /// True when the live screen's filter is taking keys (issue #319). A filter left open on a
+    /// screen underneath does not count: the top bar can leave List mid-filter.
     pub fn is_any_filtering(&self) -> bool {
-        self.filtering
-            || self.pins().is_some_and(|p| p.filtering)
-            || self.gist_manager().is_some_and(|g| g.filtering)
+        match &self.screen {
+            Screen::List => self.filtering,
+            Screen::Pins(pins) => pins.filtering,
+            Screen::Gists(gists) => gists.filtering,
+            _ => false,
+        }
     }
 
     screen_payload_accessor! {
@@ -1893,31 +1896,6 @@ mod tests {
         assert_eq!(HelpTopic::Pins.title(), "Pinned Mappings");
         assert_eq!(HelpTopic::Config.title(), "Settings");
         assert_eq!(HelpTopic::About.title(), "About");
-    }
-
-    #[test]
-    fn help_topic_for_screen_maps_key_dense_screens() {
-        assert_eq!(HelpTopic::for_screen(&Screen::List), HelpTopic::List);
-        assert_eq!(
-            HelpTopic::for_screen(&Screen::Pins(Box::default())),
-            HelpTopic::Pins
-        );
-        assert_eq!(
-            HelpTopic::for_screen(&Screen::Gists(Box::default())),
-            HelpTopic::GistManager
-        );
-        assert_eq!(
-            HelpTopic::for_screen(&Screen::GistDetail(Box::default())),
-            HelpTopic::GistDetail
-        );
-        assert_eq!(
-            HelpTopic::for_screen(&Screen::Revisions(Box::default())),
-            HelpTopic::Revisions
-        );
-        assert_eq!(
-            HelpTopic::for_screen(&Screen::Diff(Box::default())),
-            HelpTopic::Diff
-        );
     }
 
     #[test]

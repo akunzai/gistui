@@ -11,9 +11,7 @@ use crate::tui::render::screen_frame::{render_screen_frame, FooterVm};
 use crate::tui::render::text_fit::PaneTitleVm;
 use crate::tui::text::hscroll_max_for_text;
 use crate::tui::view_model::ChromeVm;
-use crate::tui::{
-    AppState, HelpTopic, KeyOutcome, ListCursor, MouseFrame, PaneTarget, RowTarget, Screen,
-};
+use crate::tui::{AppState, KeyOutcome, ListCursor, MouseFrame, PaneTarget, RowTarget, Screen};
 use crossterm::event::KeyCode;
 use ratatui::Frame;
 
@@ -22,12 +20,6 @@ use ratatui::Frame;
 pub(crate) struct RevisionsVm {
     pub pane: ListPaneVm,
     pub footer: FooterVm,
-}
-
-pub(crate) const HELP_TOPIC: HelpTopic = HelpTopic::Revisions;
-
-pub(crate) fn help_topic() -> HelpTopic {
-    HELP_TOPIC
 }
 
 pub(crate) fn wheel_step() -> usize {
@@ -109,7 +101,6 @@ impl AppState {
             KeyCode::Char('F') if !self.cycle_revision_target_file() => {
                 self.set_status("only one file in this gist");
             }
-            KeyCode::Char('?') => self.open_help(),
             _ => {}
         }
         KeyOutcome::None

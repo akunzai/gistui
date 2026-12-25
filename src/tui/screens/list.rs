@@ -12,8 +12,8 @@ use crate::tui::render::text_fit::PaneTitleVm;
 use crate::tui::sync::SyncIntent;
 use crate::tui::view_model::ChromeVm;
 use crate::tui::{
-    AppState, FocusPane, GistView, HelpTopic, HitTarget, KeyOutcome, MouseFrame, PaneTarget,
-    PendingAction, RowTarget, Screen, SplitHit,
+    AppState, FocusPane, GistView, HitTarget, KeyOutcome, MouseFrame, PaneTarget, PendingAction,
+    RowTarget, Screen, SplitHit,
 };
 use crossterm::event::KeyCode;
 
@@ -27,12 +27,6 @@ pub(crate) struct ListVm {
     pub split_percent: u16,
     /// The divider is being dragged, so paint highlights it.
     pub split_dragging: bool,
-}
-
-pub(crate) const HELP_TOPIC: HelpTopic = HelpTopic::List;
-
-pub(crate) fn help_topic() -> HelpTopic {
-    HELP_TOPIC
 }
 
 pub(crate) fn wheel_step() -> usize {
@@ -254,7 +248,6 @@ impl AppState {
                 };
                 return KeyOutcome::CopyGistUrl { gist_id };
             }
-            KeyCode::Char('?') => self.open_help(),
             KeyCode::Char('P') => self.open_pins(),
             KeyCode::Char('C') => self.open_config(),
             // Not gated through `list_guard`: unlike the palette's "Smart-sync pinned pair"

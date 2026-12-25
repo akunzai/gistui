@@ -11,8 +11,8 @@ use crate::tui::text::comment_lines_count;
 use crate::tui::view_model::ChromeVm;
 use crate::tui::TextInput;
 use crate::tui::{
-    AppState, CommentThread, Comments, DetailFocus, HelpTopic, HitTarget, KeyOutcome, MouseFrame,
-    PaneHit, PaneTarget, RowTarget,
+    AppState, CommentThread, Comments, DetailFocus, HitTarget, KeyOutcome, MouseFrame, PaneHit,
+    PaneTarget, RowTarget,
 };
 
 /// Single-gist detail presentation (#250). Layout geometry still filled during paint.
@@ -59,12 +59,6 @@ pub(crate) enum CommentLineVm {
     Author { text: String },
     Body { text: String },
     Blank,
-}
-
-pub(crate) const HELP_TOPIC: HelpTopic = HelpTopic::GistDetail;
-
-pub(crate) fn help_topic() -> HelpTopic {
-    HELP_TOPIC
 }
 
 pub(crate) fn wheel_step(state: &AppState) -> usize {
@@ -272,7 +266,6 @@ impl AppState {
                 }
             }
             KeyCode::Char('m') if detail_guard(self, code) => return self.load_older_comments(),
-            KeyCode::Char('?') => self.open_help(),
             _ => {}
         }
         KeyOutcome::None
