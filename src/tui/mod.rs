@@ -22,10 +22,12 @@ mod gist_refresh;
 mod gist_revision;
 mod hunk_sync;
 mod mouse;
+mod navigation;
 pub use mouse::{
     point_in, HitTarget, MouseFrame, MouseSession, PaneHit, PaneTarget, PressKind, RowTarget,
     SplitHit,
 };
+pub use navigation::{DeferredEntry, NavStack};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FocusPane {
@@ -508,18 +510,6 @@ pub enum KeyOutcome {
     Sync(sync::SyncRequest),
 }
 
-/// One-shot return path for a screen opened by background work.
-///
-/// Moving this value through the job closure keeps the transition's origin attached to the
-/// work that captured it. Dropping a failed, cancelled, or superseded job leaves navigation
-/// untouched.
-#[must_use]
-#[derive(Debug, PartialEq, Eq)]
-pub struct DeferredEntry {
-    return_to: Screen,
-    replaces_current: bool,
-}
-
 /// A classified mouse intent handed to the pure `handle_mouse`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MouseInput {
@@ -768,7 +758,7 @@ pub struct AppState {
     /// Navigation history (issue #271): every [`Self::enter`] pushes the screen being left;
     /// every [`Self::leave`] pops back to it. Flat — a screen's own return path never lives on
     /// its payload.
-    pub nav_stack: Vec<Screen>,
+    pub nav_stack: NavStack,
     /// Monotonic tick advanced once per event-loop iteration (~150ms); drives the in-progress
     /// spinner animation. Wraps freely — only its value modulo the frame count is observed.
     pub spinner_frame: usize,
@@ -823,31 +813,6 @@ impl AppState {
             .and_then(|ext| ext.to_str())
             .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
     }
-    /// Finds the nearest screen (current, then Palette's origin if the overlay is open, then
-    /// `nav_stack` from most to least recent) matching `tag` (issue #271). Replaces the
-    /// hand-nested "walk return_screen" chains each payload accessor used to write for itself —
-    /// a payload's return path no longer lives on its own struct, so there's nothing left to
-    /// walk except the shared history.
-    fn find_screen(&self, tag: fn(&Screen) -> bool) -> Option<&Screen> {
-        let start = match &self.screen {
-            Screen::Palette(p) => &p.origin_screen,
-            s => s,
-        };
-        std::iter::once(start)
-            .chain(self.nav_stack.iter().rev())
-            .find(|s| tag(s))
-    }
-
-    fn find_screen_mut(&mut self, tag: fn(&Screen) -> bool) -> Option<&mut Screen> {
-        let start = match &mut self.screen {
-            Screen::Palette(p) => &mut p.origin_screen,
-            s => s,
-        };
-        std::iter::once(start)
-            .chain(self.nav_stack.iter_mut().rev())
-            .find(|s| tag(s))
-    }
-
     /// True when List, Pins, or the Gists manager has an active filter query (issue #319).
     /// Centralizes the 3-way guard that was duplicated across `keys.rs` and `palette.rs`.
     pub fn is_any_filtering(&self) -> bool {
@@ -904,50 +869,6 @@ impl AppState {
     screen_payload_accessor! {
         /// Preview payload when Preview is active, or under palette origin (issue #242).
         preview, preview_mut, is_preview, PreviewState, preview_state, preview_state_mut
-    }
-
-    /// Navigate to `new_screen`, remembering how to get back (issue #271).
-    pub fn enter(&mut self, new_screen: Screen) {
-        let live = std::mem::replace(&mut self.screen, new_screen);
-        self.nav_stack.push(live);
-    }
-
-    /// Capture the current screen as the return path for background work.
-    pub(crate) fn defer_entry(&self) -> DeferredEntry {
-        DeferredEntry {
-            return_to: self.screen.clone(),
-            replaces_current: false,
-        }
-    }
-
-    /// Capture the current screen's parent so an async refresh replaces, rather than stacks,
-    /// the live screen.
-    pub(crate) fn defer_replacement(&self) -> Option<DeferredEntry> {
-        self.nav_stack
-            .last()
-            .cloned()
-            .map(|return_to| DeferredEntry {
-                return_to,
-                replaces_current: true,
-            })
-    }
-
-    /// Complete a deferred transition atomically. The live screen at completion is discarded;
-    /// Back returns to the screen captured when the work started.
-    pub(crate) fn open_deferred(&mut self, entry: DeferredEntry, new_screen: Screen) {
-        self.status = None;
-        self.screen = new_screen;
-        if entry.replaces_current {
-            self.nav_stack.pop();
-        }
-        self.nav_stack.push(entry.return_to);
-    }
-
-    /// Leave the current screen, restoring whatever [`Self::enter`] pushed for it. Falls back
-    /// to [`Screen::List`] if the stack is empty (defensive: every real transition goes through
-    /// [`Self::enter`], but a few call sites still assign `self.screen` directly).
-    pub fn leave(&mut self) {
-        self.screen = self.nav_stack.pop().unwrap_or_default();
     }
 
     /// Enter full-screen content preview with the given body and gist identity.
@@ -1012,25 +933,24 @@ impl AppState {
 
     /// Open Confirm from the active Diff (download overwrite gate). Cancel restores Diff.
     pub fn enter_confirm_from_diff(&mut self, action: PendingAction) {
-        let Screen::Diff(d) = std::mem::replace(&mut self.screen, Screen::List) else {
+        let Screen::Diff(d) = &self.screen else {
             return;
         };
-        self.status = None;
         let body = d.body.clone();
-        // Park full Diff (pairing + identity) so cancel/download IO still have it; not a
-        // This synchronous path parks Diff directly rather than going through `enter()`.
-        self.nav_stack.push(Screen::Diff(d));
-        self.screen = Screen::Confirm(Box::new(ConfirmState { action, body }));
+        self.status = None;
+        // Parks the full Diff (pairing + identity) so cancel and download IO still have it.
+        self.enter(Screen::Confirm(Box::new(ConfirmState { action, body })));
     }
 
     /// Leave Confirm for a Download cancel: restore the parked Diff payload.
     pub fn cancel_confirm_to_diff(&mut self) {
-        let Screen::Confirm(c) = std::mem::replace(&mut self.screen, Screen::List) else {
+        let Screen::Confirm(c) = &self.screen else {
             return;
         };
+        let body = c.body.clone();
         self.leave();
-        if let Screen::Diff(ref mut d) = self.screen {
-            d.body = c.body;
+        if let Screen::Diff(d) = &mut self.screen {
+            d.body = body;
         }
     }
 
@@ -1675,13 +1595,6 @@ impl AppState {
         }
     }
 
-    pub fn back_to_list(&mut self) {
-        self.screen = Screen::List;
-        // A hard reset, not a `leave()` — nothing on the stack corresponds to List, so discard
-        // it rather than let stale entries resurface on some later, unrelated `leave()`.
-        self.nav_stack.clear();
-    }
-
     pub fn set_status(&mut self, message: impl Into<String>) {
         self.status = Some(message.into());
     }
@@ -1753,7 +1666,7 @@ pub fn initial_state() -> AppState {
         bg_task_cancellable: true,
         bg_task_generation: 0,
         quit_armed: false,
-        nav_stack: Vec::new(),
+        nav_stack: NavStack::default(),
         spinner_frame: 0,
         pin_sync_cache: Vec::new(),
         pin_sync_cache_dirty: true,
@@ -2058,46 +1971,6 @@ mod tests {
         assert!(hit.grabbed(40, 10));
         assert!(!hit.grabbed(39, 0)); // top bar shares the column, not the divider
         assert!(!hit.grabbed(39, 11)); // below the panes (footer)
-    }
-
-    #[test]
-    fn deferred_entry_returns_to_the_screen_captured_before_work_started() {
-        let mut state = initial_state();
-        state.screen = Screen::Gists(Box::default());
-        let entry = state.defer_entry();
-        state.screen = Screen::Help(Box::default());
-
-        state.open_deferred(entry, Screen::Preview(Box::default()));
-        state.leave();
-
-        assert!(state.screen.is_gists());
-        assert!(state.nav_stack.is_empty());
-    }
-
-    #[test]
-    fn dropping_deferred_entry_does_not_touch_navigation() {
-        let mut state = initial_state();
-        state.screen = Screen::Gists(Box::default());
-        let entry = state.defer_entry();
-
-        drop(entry);
-
-        assert!(state.screen.is_gists());
-        assert!(state.nav_stack.is_empty());
-    }
-
-    #[test]
-    fn deferred_replacement_keeps_the_current_screens_parent() {
-        let mut state = initial_state();
-        state.screen = Screen::Gists(Box::default());
-        state.enter(Screen::Preview(Box::default()));
-        let entry = state.defer_replacement().unwrap();
-
-        state.open_deferred(entry, Screen::Preview(Box::default()));
-        state.leave();
-
-        assert!(state.screen.is_gists());
-        assert!(state.nav_stack.is_empty());
     }
 
     #[test]

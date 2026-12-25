@@ -643,8 +643,8 @@ mod tests {
     #[test]
     fn diff_palette_items_disable_sync_within_revision_diff_flow() {
         let mut state = initial_state();
-        state.nav_stack.push(Screen::Revisions(Box::default()));
-        state.screen = Screen::Diff(Box::default());
+        state.screen = Screen::Revisions(Box::default());
+        state.enter(Screen::Diff(Box::default()));
         let items = menu_items(&state);
         assert!(!enabled_for(&items, "Download"));
         assert!(!enabled_for(&items, "Upload"));

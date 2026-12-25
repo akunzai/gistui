@@ -202,7 +202,7 @@ impl AppState {
             crate::tui::Screen::Palette(p) => apply(&mut p.origin_screen),
             screen => apply(screen),
         }
-        self.nav_stack.iter_mut().for_each(apply);
+        self.for_each_parked(apply);
     }
 
     pub(crate) fn apply_diff_viewport(
@@ -1208,8 +1208,7 @@ mod tests {
         let before = state.diff().unwrap().merge.clone().unwrap();
         let text = state.diff().unwrap().body.text.clone();
         // Config parks the Diff; flipping the policy while parked must still reach it.
-        state.nav_stack.push(state.screen.clone());
-        state.screen = Screen::Config(Box::default());
+        state.enter(Screen::Config(Box::default()));
         state
             .settings
             .adjust(ConfigField::NormalizeLineEndings, true);

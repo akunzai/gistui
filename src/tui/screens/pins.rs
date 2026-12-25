@@ -9,9 +9,7 @@ use crate::tui::render::list_pane::{
 use crate::tui::render::text_fit::PaneTitleVm;
 use crate::tui::sync::SyncIntent;
 use crate::tui::view_model::ChromeVm;
-use crate::tui::{
-    AppState, HelpTopic, HitTarget, KeyOutcome, MouseFrame, PaneTarget, RowTarget, Screen,
-};
+use crate::tui::{AppState, HelpTopic, HitTarget, KeyOutcome, MouseFrame, PaneTarget, RowTarget};
 use crossterm::event::KeyCode;
 use ratatui::{
     layout::{Constraint, Direction, Layout},
@@ -114,7 +112,7 @@ impl AppState {
             return KeyOutcome::None;
         }
         match code {
-            KeyCode::Char('q') | KeyCode::Esc => self.screen = Screen::List,
+            KeyCode::Char('q') | KeyCode::Esc => self.leave(),
             KeyCode::Char('/') => {
                 if let Some(pins) = self.pins_mut() {
                     pins.filtering = true;

@@ -439,8 +439,8 @@ mod tests {
     #[test]
     fn preview_q_returns_to_launch_screen() {
         let mut state = state_with_gists();
-        state.nav_stack.push(Screen::GistDetail(Box::default()));
-        state.screen = Screen::Preview(Box::default());
+        state.screen = Screen::GistDetail(Box::default());
+        state.enter(Screen::Preview(Box::default()));
         state.handle_key(KeyCode::Char('q'));
         assert!(state.screen.is_gist_detail());
         // nav_stack is now drained, so a later list-launched preview isn't left pointing here.

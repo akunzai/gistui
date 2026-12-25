@@ -1824,8 +1824,8 @@ mod tests {
     fn detail_q_returns_to_gists() {
         let mut state = state_with_gists();
         // Mirrors what `enter()` does when GistDetail is opened from Gists (`open_gist_detail`).
-        state.nav_stack.push(Screen::Gists(Box::default()));
-        state.screen = Screen::GistDetail(Box::default());
+        state.screen = Screen::Gists(Box::default());
+        state.enter(Screen::GistDetail(Box::default()));
         state.handle_key(KeyCode::Char('q'));
         assert!(state.screen.is_gists());
     }

@@ -889,8 +889,8 @@ mod tests {
     #[test]
     fn help_topic_view_esc_returns_to_origin() {
         let mut state = initial_state();
-        state.screen = Screen::Help(Box::default());
-        state.nav_stack.push(Screen::Gists(Box::default()));
+        state.screen = Screen::Gists(Box::default());
+        state.enter(Screen::Help(Box::default()));
         state.handle_key(KeyCode::Esc);
         assert!(state.screen.is_gists());
     }
@@ -898,9 +898,8 @@ mod tests {
     #[test]
     fn help_index_esc_returns_to_origin() {
         let mut state = initial_state();
-        state.screen = Screen::Help(Box::default());
+        state.enter(Screen::Help(Box::default()));
         help_mut(&mut state).index_open = true;
-        state.nav_stack.push(Screen::List);
         state.handle_key(KeyCode::Esc);
         assert_eq!(state.screen, Screen::List);
         assert!(state.help().is_none());
@@ -909,9 +908,9 @@ mod tests {
     #[test]
     fn help_index_question_mark_exits_help() {
         let mut state = initial_state();
-        state.screen = Screen::Help(Box::default());
+        state.screen = Screen::Pins(Box::default());
+        state.enter(Screen::Help(Box::default()));
         help_mut(&mut state).index_open = true;
-        state.nav_stack.push(Screen::Pins(Box::default()));
         state.handle_key(KeyCode::Char('?'));
         assert!(state.screen.is_pins());
         assert!(state.help().is_none());
