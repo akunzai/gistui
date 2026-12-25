@@ -648,25 +648,45 @@ pub struct GistsManagerState {
     pub filter_query: TextInput,
 }
 
+/// What the Comments tab has to show, as one value so that no two facts can disagree (#627).
+/// A fetch in flight is not a case: its overlay takes all input, and cancelling it must leave
+/// this as it was.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Comments {
+    #[default]
+    NotLoaded,
+    /// The first page could not be fetched.
+    Failed(String),
+    Loaded(CommentThread),
+}
+
+/// The loaded tail of a gist's comments: every page from `oldest_page` to the newest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentThread {
+    /// Oldest first.
+    pub comments: Vec<GistComment>,
+    /// How many the gist has in all.
+    pub total: u32,
+    /// 1-based; 1 means the thread is complete.
+    pub oldest_page: u32,
+}
+
+impl Comments {
+    pub fn thread(&self) -> Option<&CommentThread> {
+        match self {
+            Self::Loaded(thread) => Some(thread),
+            Self::NotLoaded | Self::Failed(_) => None,
+        }
+    }
+}
+
 /// Gist-detail screen state — carried on [`Screen::GistDetail`] (issue #242). Data only —
-/// the detail/comment methods stay on `AppState`. The `comments_*` count/paging fields keep
-/// their prefix so they don't collide with the `comments` Vec.
+/// the detail/comment methods stay on `AppState`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DetailState {
     /// The gist currently shown; also guards stale comment responses.
     pub gist_id: Option<String>,
-    /// Comments: `None` until the Comments tab is opened; `Some` is the fetched result.
-    pub comments: Option<Vec<GistComment>>,
-    /// True while a comment fetch is in flight (after the user opens the Comments tab).
-    pub comments_loading: bool,
-    /// Comment-fetch error message, if any.
-    pub comments_error: Option<String>,
-    /// Exact total comment count (from the per_page=1 probe); for the title only.
-    pub comments_total: Option<u32>,
-    /// Smallest 1-based page index currently loaded. 0 = none loaded yet.
-    pub comments_loaded_oldest_page: u32,
-    /// A "load older" request is in flight (distinct from the initial load).
-    pub comments_loading_more: bool,
+    pub comments: Comments,
     /// One-shot: run_loop scrolls the comments pane to the bottom on the next draw.
     pub comments_scroll_to_bottom: bool,
     /// Comment-pane scroll offset.

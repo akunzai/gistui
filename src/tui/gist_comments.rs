@@ -1,17 +1,14 @@
 //! The GistDetail comments workflow: the first (newest) page, then older pages on demand.
-//! GistDetail owns the intent (`screens::detail::stage_*`) and applies the result
-//! (`screens::detail::on_comments_*`); this module stages the job and does the `gh` reads
+//! GistDetail decides which page to ask for and applies the result
+//! (`screens::detail::on_comments_*`); this module runs the job and does the `gh` reads
 //! through the injected runner, as `gist_revision` does for its screens.
 
 use super::bg::{ActionJobKind, ActionJobSpec, Jobs};
 use super::screens::detail;
 use super::AppState;
 
-/// Load `gist_id`'s newest page of comments, unless they are loaded or loading already.
+/// Load `gist_id`'s newest page of comments.
 pub(super) fn load_initial(jobs: &mut Jobs, state: &mut AppState, gist_id: String) {
-    let Some(gist_id) = detail::stage_fetch_comments(state, gist_id) else {
-        return;
-    };
     let runner = jobs.command_runner();
     jobs.spawn_action(
         state,
@@ -31,11 +28,8 @@ pub(super) fn load_initial(jobs: &mut Jobs, state: &mut AppState, gist_id: Strin
     );
 }
 
-/// Load comment page `page` of `gist_id`, when an older page remains.
+/// Load comment page `page` of `gist_id`.
 pub(super) fn load_older(jobs: &mut Jobs, state: &mut AppState, gist_id: String, page: u32) {
-    let Some(gist_id) = detail::stage_load_older_comments(state, gist_id, page) else {
-        return;
-    };
     let runner = jobs.command_runner();
     jobs.spawn_action(
         state,
@@ -60,7 +54,8 @@ mod tests {
     use super::*;
     use crate::actions::test_support::SeqRunner;
     use crate::actions::CommandOutput;
-    use crate::tui::{initial_state, DetailState, Screen};
+    use crate::tui::{initial_state, DetailState, KeyOutcome, Screen};
+    use crossterm::event::KeyCode;
     use std::sync::Arc;
 
     const COMMENTS: &str = include_str!("../../tests/fixtures/gh/gist-comments.json");
@@ -77,8 +72,8 @@ mod tests {
     fn comment_count(state: &AppState) -> Option<usize> {
         state
             .detail()
-            .and_then(|d| d.comments.as_ref())
-            .map(Vec::len)
+            .and_then(|d| d.comments.thread())
+            .map(|thread| thread.comments.len())
     }
 
     /// The first load probes the total, then fetches the newest page.
@@ -134,15 +129,22 @@ mod tests {
         assert!(!state.can_load_older_comments(), "page 1 was the oldest");
     }
 
-    /// A page that is no longer available fetches nothing.
+    /// Cancelling must not leave the tab waiting for a fetch that will never land.
     #[test]
-    fn no_older_page_means_no_fetch() {
+    fn a_cancelled_load_can_be_retried() {
         let mut state = on_detail();
-        let runner = Arc::new(SeqRunner::new(vec![]));
-        let mut jobs = Jobs::inline(&state.gist_catalog.clone(), runner.clone());
+        let (mut jobs, _) = crate::tui::test_support::recording_jobs();
+        state.handle_key(KeyCode::Tab);
 
-        load_older(&mut jobs, &mut state, "g1".into(), 1);
+        load_initial(&mut jobs, &mut state, "g1".into());
+        jobs.cancel_action(&mut state);
 
-        assert!(runner.calls().is_empty());
+        state.handle_key(KeyCode::Tab);
+        assert_eq!(
+            state.handle_key(KeyCode::Tab),
+            KeyOutcome::FetchComments {
+                gist_id: "g1".into()
+            }
+        );
     }
 }

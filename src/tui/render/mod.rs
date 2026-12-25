@@ -701,13 +701,12 @@ mod tests {
         if let Some(d) = state.detail_mut() {
             d.gist_id = Some("g1".into());
             d.focus = DetailFocus::Comments;
-            d.comments = Some(vec![crate::domain::GistComment {
+            d.comments = crate::tui::test_support::loaded_comments(vec![crate::domain::GistComment {
                 author: "alice".into(),
                 created_at: "2026-01-01T00:00:00Z".into(),
                 body: "- a list item that is long enough to wrap at eighty columns and must keep hanging indent WRAPTAIL"
                     .into(),
-            }]);
-            d.comments_loaded_oldest_page = 1;
+            }], 1);
         }
         let rows = render_rows(&state, 80, 24);
         let first = rows

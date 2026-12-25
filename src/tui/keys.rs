@@ -352,9 +352,13 @@ impl AppState {
                 Some(KeyOutcome::None)
             }
             HitTarget::DetailFilesTab | HitTarget::DetailCommentsTab => {
+                self.status = None; // one-shot, as for the keys these stand in for
                 self.click_detail_tab(col, row, layout)
             }
-            HitTarget::CommentsLoadOlder => self.click_comments_load_older(col, row, layout),
+            HitTarget::CommentsLoadOlder => {
+                self.status = None;
+                self.click_comments_load_older(col, row, layout)
+            }
             HitTarget::PaletteClose
             | HitTarget::CancelTask
             | HitTarget::Divider(_)

@@ -357,3 +357,15 @@ pub(super) fn click_painted(state: &mut AppState, text: &str) -> KeyOutcome {
     let (col, row) = painted_at(&buffer, text);
     state.handle_mouse(MouseInput::Click { col, row }, &layout)
 }
+
+/// A loaded Comments tab whose oldest page so far is `oldest_page`.
+pub(super) fn loaded_comments(
+    comments: Vec<crate::domain::GistComment>,
+    oldest_page: u32,
+) -> Comments {
+    Comments::Loaded(CommentThread {
+        total: comments.len() as u32,
+        comments,
+        oldest_page,
+    })
+}

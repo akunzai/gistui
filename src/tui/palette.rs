@@ -449,8 +449,7 @@ mod tests {
         state.screen = Screen::GistDetail(Box::new(DetailState {
             gist_id: Some("g1".into()),
             focus: DetailFocus::Files,
-            comments: Some(vec![]),
-            comments_loaded_oldest_page: 2,
+            comments: crate::tui::test_support::loaded_comments(vec![], 2),
             ..DetailState::default()
         }));
         let items = menu_items(&state);
