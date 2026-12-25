@@ -137,6 +137,7 @@ mod diff_view;
 pub(crate) mod hints;
 pub(crate) mod labels;
 pub(crate) mod list_pane;
+pub(crate) mod screen_frame;
 pub(crate) mod text_fit;
 
 pub(crate) use chrome::*;

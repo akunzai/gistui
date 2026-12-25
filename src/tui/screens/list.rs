@@ -3,11 +3,11 @@
 
 use crate::ranking::MatchMark;
 use crate::tui::keys::{apply_filter_edit, diff_pair_previewable, FilterKey, NavAction};
-use crate::tui::render::hints::{register_footer_hints, register_hints};
 use crate::tui::render::list_pane::{
     highlight_pane_divider, render_list_pane, ListPaneEmpty, ListPaneVm, RowEmphasis, RowVm,
     MIN_PANE_CELLS,
 };
+use crate::tui::render::screen_frame::{render_screen_frame, FooterVm};
 use crate::tui::render::text_fit::PaneTitleVm;
 use crate::tui::sync::SyncIntent;
 use crate::tui::view_model::ChromeVm;
@@ -22,24 +22,11 @@ use crossterm::event::KeyCode;
 pub(crate) struct ListVm {
     pub local: ListPaneVm,
     pub gist: ListPaneVm,
-    pub footer: ListFooterVm,
+    pub footer: FooterVm,
     /// Share of the width the local pane gets; paint turns it into cells (issue #395).
     pub split_percent: u16,
     /// The divider is being dragged, so paint highlights it.
     pub split_dragging: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ListFooterVm {
-    /// Idle command hints (colourised keys).
-    Hints { text: String },
-    /// One-shot status message (plain).
-    Status { text: String },
-    /// Inline filter on the focused pane; carries live query text and focus.
-    Filtering {
-        focus: FocusPane,
-        query: crate::tui::text_input::TextInput,
-    },
 }
 
 pub(crate) const HELP_TOPIC: HelpTopic = HelpTopic::List;
@@ -727,21 +714,24 @@ pub(crate) fn build_list_vm(state: &AppState) -> ListVm {
     gist_title.push_filter(&state.filter_query);
 
     let footer = if state.filtering {
-        let query = match state.focus {
-            FocusPane::Local => state.local_filter_query.clone(),
-            FocusPane::Gist => state.filter_query.clone(),
+        let (pane, query) = match state.focus {
+            FocusPane::Local => ("local", &state.local_filter_query),
+            FocusPane::Gist => ("gist", &state.filter_query),
         };
-        ListFooterVm::Filtering {
-            focus: state.focus,
-            query,
-        }
-    } else if let Some(message) = &state.status {
-        ListFooterVm::Status {
-            text: message.clone(),
-        }
+        FooterVm::input(
+            format!("filter {pane}: "),
+            query.clone(),
+            "   (Tab next pane · Enter apply · Esc clear)",
+        )
+        .with_clickable(&["Tab next pane", "Enter apply", "Esc clear"])
     } else {
-        ListFooterVm::Hints {
-            text: crate::tui::keymap::footer_hints(&Screen::List),
+        let hints = crate::tui::keymap::footer_hints(&Screen::List);
+        let footer = FooterVm::status_or_hints(state.status.as_deref(), hints);
+        if state.quit_armed {
+            // The armed-quit status stands where the hint was, so it carries the second press.
+            footer.with_clickable(&["q or Esc again to quit"])
+        } else {
+            footer
         }
     };
 
@@ -789,124 +779,56 @@ pub(crate) fn render_list_vm(
     chrome: &ChromeVm,
     layout: &mut MouseFrame,
 ) {
-    let area = frame.area();
-    let area = crate::tui::render_top_bar(
+    render_screen_frame(
         frame,
-        area,
-        &state.settings.theme(),
-        chrome.mouse_enabled,
+        state,
+        chrome,
         layout,
-    );
-    let footer_body = match &list.footer {
-        ListFooterVm::Hints { text } | ListFooterVm::Status { text } => text.clone(),
-        ListFooterVm::Filtering { focus, query } => {
-            let pane = match focus {
-                FocusPane::Local => "local",
-                FocusPane::Gist => "gist",
-            };
-            // Height sizing uses a plain-text approximation; the painted footer uses `input_line`.
-            format!("filter {pane}: {query}_   (Tab next pane · Enter apply · Esc clear)")
-        }
-    };
-    let footer_is_command = matches!(list.footer, ListFooterVm::Hints { .. });
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Min(5),
-            Constraint::Length(crate::tui::render::footer_height(
-                &footer_body,
-                area.width,
-                "",
-                footer_is_command,
-            )),
-        ])
-        .split(area);
-    // Percent is the stored fact, but the panes are sized in cells: letting ratatui round a
-    // second percentage makes the divider lag a cell behind the pointer mid-drag (#395).
-    // A terminal too narrow for two readable panes keeps the default split.
-    let split_percent =
-        clamp_split_percent(list.split_percent, chunks[0].width).unwrap_or(DEFAULT_SPLIT_PERCENT);
-    let columns = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Length(split_cells(split_percent, chunks[0].width)),
-            Constraint::Min(0),
-        ])
-        .split(chunks[0]);
+        Some(&list.footer),
+        false,
+        |frame, area, layout| {
+            // Percent is the stored fact, but the panes are sized in cells: letting ratatui round a
+            // second percentage makes the divider lag a cell behind the pointer mid-drag (#395).
+            // A terminal too narrow for two readable panes keeps the default split.
+            let split_percent = clamp_split_percent(list.split_percent, area.width)
+                .unwrap_or(DEFAULT_SPLIT_PERCENT);
+            let columns = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([
+                    Constraint::Length(split_cells(split_percent, area.width)),
+                    Constraint::Min(0),
+                ])
+                .split(area);
 
-    render_list_pane(
-        frame,
-        columns[0],
-        &list.local,
-        &state.settings.theme(),
-        chrome.mouse_enabled,
-        layout,
-        PaneTarget::Local,
-    );
-    render_list_pane(
-        frame,
-        columns[1],
-        &list.gist,
-        &state.settings.theme(),
-        chrome.mouse_enabled,
-        layout,
-        PaneTarget::Gist,
-    );
-
-    let divider_x = columns[0].right().saturating_sub(1);
-    if list.split_dragging {
-        highlight_pane_divider(frame, chunks[0], divider_x, state.settings.theme().accent);
-    }
-    if chrome.mouse_enabled {
-        let split = SplitHit {
-            area: chunks[0],
-            divider_x,
-        };
-        layout.register(HitTarget::Divider(split), split.area);
-    }
-
-    match &list.footer {
-        ListFooterVm::Filtering { focus, query } => {
-            let pane = match focus {
-                FocusPane::Local => "local",
-                FocusPane::Gist => "gist",
-            };
-            let line = crate::tui::render::input_line(
-                &format!("filter {pane}: "),
-                query,
-                "   (Tab next pane · Enter apply · Esc clear)",
-            );
-            crate::tui::render::render_footer_line(
+            render_list_pane(
                 frame,
-                chunks[1],
-                "",
-                line,
+                columns[0],
+                &list.local,
                 &state.settings.theme(),
+                chrome.mouse_enabled,
                 layout,
+                PaneTarget::Local,
             );
-            if chrome.mouse_enabled {
-                let hints = ["Tab next pane", "Enter apply", "Esc clear"];
-                register_hints(frame, layout, chunks[1], &hints);
-            }
-        }
-        _ => {
-            crate::tui::render_footer(
+            render_list_pane(
                 frame,
-                chunks[1],
-                "",
-                &footer_body,
-                footer_is_command,
-                crate::tui::keymap::for_screen(&state.screen),
+                columns[1],
+                &list.gist,
                 &state.settings.theme(),
+                chrome.mouse_enabled,
+                layout,
+                PaneTarget::Gist,
             );
-            if chrome.mouse_enabled && footer_is_command {
-                register_footer_hints(frame, layout, chunks[1], &footer_body);
-            } else if chrome.mouse_enabled && state.quit_armed {
-                // The armed-quit status stands where the hint was, so it carries the second press.
-                register_hints(frame, layout, chunks[1], &["q or Esc again to quit"]);
+
+            let divider_x = columns[0].right().saturating_sub(1);
+            if list.split_dragging {
+                highlight_pane_divider(frame, area, divider_x, state.settings.theme().accent);
             }
-        }
-    }
+            if chrome.mouse_enabled {
+                let split = SplitHit { area, divider_x };
+                layout.register(HitTarget::Divider(split), split.area);
+            }
+        },
+    );
 }
 
 #[cfg(test)]
@@ -2654,7 +2576,7 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("No gists found"));
-        assert!(matches!(list.footer, ListFooterVm::Hints { .. }));
+        assert!(list.footer.is_hints());
     }
 
     #[test]
@@ -2715,18 +2637,12 @@ mod tests {
         let mut state = initial_state();
         state.status = Some("Downloaded a.txt".into());
         let list = build_list_vm(&state);
-        match list.footer {
-            ListFooterVm::Status { text } => assert!(text.contains("Downloaded")),
-            other => panic!("expected Status footer, got {other:?}"),
-        }
+        assert!(!list.footer.is_hints() && list.footer.contains("Downloaded"));
 
         state.status = None;
         state.filtering = true;
         state.focus = FocusPane::Gist;
         let list = build_list_vm(&state);
-        match list.footer {
-            ListFooterVm::Filtering { focus, .. } => assert_eq!(focus, FocusPane::Gist),
-            other => panic!("expected Filtering footer, got {other:?}"),
-        }
+        assert!(list.footer.contains("filter gist: "));
     }
 }

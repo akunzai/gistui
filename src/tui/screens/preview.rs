@@ -3,12 +3,11 @@
 
 use crate::tui::bg::LoopFlow;
 use crate::tui::gist_content::{ContentLookup, GistContentStore};
-use crate::tui::render::hints::register_footer_hints;
+use crate::tui::render::screen_frame::{render_screen_frame, FooterVm};
 use crate::tui::view_model::ChromeVm;
-use crate::tui::{AppState, HelpTopic, HitTarget, KeyOutcome, MouseFrame};
+use crate::tui::{AppState, HelpTopic, KeyOutcome, MouseFrame};
 use crossterm::event::KeyCode;
 use ratatui::{
-    layout::{Constraint, Direction, Layout},
     text::{Line, Span, Text},
     widgets::{Block, BorderType, Borders, Padding, Paragraph, Wrap},
     Frame,
@@ -20,8 +19,7 @@ pub(crate) struct PreviewVm {
     pub title: String,
     /// Raw file content (one logical source; paint may highlight/wrap).
     pub body: String,
-    pub footer: String,
-    pub footer_colored: bool,
+    pub footer: FooterVm,
     pub wrap: bool,
     pub scroll: u16,
     pub hscroll: u16,
@@ -121,7 +119,7 @@ pub(crate) fn build_preview_vm(state: &AppState) -> PreviewVm {
     } else {
         "↑↓←→ PgUp/Dn scroll  ·  w wrap [off]  ·  y/Y copy url/content  ·  R refresh  ·  Esc/q back"
     };
-    let (footer, footer_colored) = crate::tui::footer_with_status(state.status.as_deref(), hints);
+    let footer = FooterVm::status_or_hints(state.status.as_deref(), hints);
     let ext = p
         .gist_file
         .as_ref()
@@ -130,7 +128,6 @@ pub(crate) fn build_preview_vm(state: &AppState) -> PreviewVm {
         title: p.title,
         body: p.body.text,
         footer,
-        footer_colored,
         wrap: state.preview_wrap,
         scroll: p.body.scroll,
         hscroll: p.body.hscroll,
@@ -161,84 +158,65 @@ pub(crate) fn render_preview_vm(
     chrome: &ChromeVm,
     layout: &mut MouseFrame,
 ) {
-    let area = frame.area();
-    let area = crate::tui::render_top_bar(
+    render_screen_frame(
         frame,
-        area,
-        &state.settings.theme(),
-        chrome.mouse_enabled,
+        state,
+        chrome,
         layout,
+        Some(&preview.footer),
+        true,
+        |frame, area, _| {
+            // When wrapping, horizontal scroll is meaningless — pin the x offset to 0 so long lines
+            // wrap into view instead of being scrolled off-screen.
+            let block = Block::default()
+                .title(crate::tui::render::fit_block_title(
+                    &preview.title,
+                    area.width,
+                ))
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .style(state.settings.theme().base_style())
+                .padding(Padding::horizontal(1));
+            let line_spans = preview_line_spans(
+                &preview.body,
+                preview.syntax_highlight,
+                preview.ext.as_deref(),
+                &state.settings.theme(),
+            );
+            let total_lines = line_spans.len();
+            let paragraph = if preview.wrap {
+                // Wrapping needs the full line set; vertical scroll goes through Paragraph (no hscroll).
+                let body = Text::from(line_spans.into_iter().map(Line::from).collect::<Vec<_>>());
+                Paragraph::new(body)
+                    .style(state.settings.theme().base_style())
+                    .scroll((preview.scroll, 0))
+                    .wrap(Wrap { trim: false })
+                    .block(block)
+            } else {
+                // Manual horizontal + vertical scroll mirrors diff_view, avoiding the styled-line
+                // redraw artifacts that Paragraph::scroll leaves on coloured spans.
+                let visible: Vec<Line> = line_spans
+                    .into_iter()
+                    .map(|spans| crate::tui::apply_hscroll_spans(spans, preview.hscroll as usize))
+                    .skip(preview.scroll as usize)
+                    .collect();
+                Paragraph::new(Text::from(visible))
+                    .style(state.settings.theme().base_style())
+                    .block(block)
+            };
+            frame.render_widget(paragraph, area);
+            // Only the non-wrap path keeps a 1:1 line↔row mapping for an accurate thumb; under soft
+            // wrapping the logical line count diverges from rendered rows, so skip the scrollbar there.
+            if !preview.wrap {
+                crate::tui::render_text_scrollbar(
+                    frame,
+                    area,
+                    total_lines,
+                    preview.scroll as usize,
+                );
+            }
+        },
     );
-    let footer_lines = if preview.footer_colored {
-        1
-    } else {
-        crate::tui::wrap_line_count(&preview.footer, area.width.saturating_sub(2)).max(1)
-    };
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(5), Constraint::Length(footer_lines)])
-        .split(area);
-
-    // When wrapping, horizontal scroll is meaningless — pin the x offset to 0 so long lines
-    // wrap into view instead of being scrolled off-screen.
-    let block = Block::default()
-        .title(crate::tui::render::fit_block_title(
-            &preview.title,
-            chunks[0].width,
-        ))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .style(state.settings.theme().base_style())
-        .padding(Padding::horizontal(1));
-    let line_spans = preview_line_spans(
-        &preview.body,
-        preview.syntax_highlight,
-        preview.ext.as_deref(),
-        &state.settings.theme(),
-    );
-    let total_lines = line_spans.len();
-    let paragraph = if preview.wrap {
-        // Wrapping needs the full line set; vertical scroll goes through Paragraph (no hscroll).
-        let body = Text::from(line_spans.into_iter().map(Line::from).collect::<Vec<_>>());
-        Paragraph::new(body)
-            .style(state.settings.theme().base_style())
-            .scroll((preview.scroll, 0))
-            .wrap(Wrap { trim: false })
-            .block(block)
-    } else {
-        // Manual horizontal + vertical scroll mirrors diff_view, avoiding the styled-line
-        // redraw artifacts that Paragraph::scroll leaves on coloured spans.
-        let visible: Vec<Line> = line_spans
-            .into_iter()
-            .map(|spans| crate::tui::apply_hscroll_spans(spans, preview.hscroll as usize))
-            .skip(preview.scroll as usize)
-            .collect();
-        Paragraph::new(Text::from(visible))
-            .style(state.settings.theme().base_style())
-            .block(block)
-    };
-    frame.render_widget(paragraph, chunks[0]);
-    // Only the non-wrap path keeps a 1:1 line↔row mapping for an accurate thumb; under soft
-    // wrapping the logical line count diverges from rendered rows, so skip the scrollbar there.
-    if !preview.wrap {
-        crate::tui::render_text_scrollbar(frame, chunks[0], total_lines, preview.scroll as usize);
-    }
-    crate::tui::render_footer(
-        frame,
-        chunks[1],
-        "",
-        &preview.footer,
-        preview.footer_colored,
-        crate::tui::keymap::for_screen(&state.screen),
-        &state.settings.theme(),
-    );
-    if chrome.mouse_enabled {
-        if preview.footer_colored {
-            register_footer_hints(frame, layout, chunks[1], &preview.footer);
-        }
-        let close = crate::tui::render_close_button(frame, area, &state.settings.theme());
-        layout.register(HitTarget::Close, close);
-    }
 }
 
 /// `PreviewContent` outcome: cache the fetched content and open the read-only preview.
@@ -517,7 +495,7 @@ mod tests {
         let p = build_preview_vm(&state);
         assert_eq!(p.title, "gist: notes.txt");
         assert!(p.body.contains("hello preview"));
-        assert!(!p.footer_colored);
+        assert!(!p.footer.is_hints());
         assert!(p.footer.contains("refresh failed"));
         assert_eq!(p.ext.as_deref(), Some("rs"));
     }

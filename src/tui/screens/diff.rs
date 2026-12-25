@@ -2,14 +2,11 @@
 //! colocated in one file (issue #287, Phase 2; issue #383).
 
 use crate::tui::bg::LoopFlow;
-use crate::tui::render::hints::register_footer_hints;
+use crate::tui::render::screen_frame::{render_screen_frame, FooterVm};
 use crate::tui::view_model::ChromeVm;
-use crate::tui::{AppState, ConfigField, HelpTopic, HitTarget, KeyOutcome, PendingAction};
+use crate::tui::{AppState, ConfigField, HelpTopic, KeyOutcome, PendingAction};
 use crossterm::event::KeyCode;
-use ratatui::{
-    layout::{Constraint, Direction, Layout},
-    Frame,
-};
+use ratatui::Frame;
 
 /// Diff screen / confirm background pane facts (#250). Highlighting still applied at paint time
 /// with the live theme (body text + ext are pure).
@@ -18,8 +15,7 @@ pub(crate) struct DiffVm {
     pub title: String,
     /// Diff body after optional context collapse.
     pub body: String,
-    pub footer: String,
-    pub footer_colored: bool,
+    pub footer: FooterVm,
     pub wrap: bool,
     pub scroll: u16,
     pub hscroll: u16,
@@ -271,6 +267,8 @@ impl AppState {
     }
 
     pub(crate) fn handle_key_diff(&mut self, code: KeyCode) -> KeyOutcome {
+        // One-shot: any key dismisses it, so it cannot sit over the hints (#626).
+        self.status = None;
         match code {
             // In the diff, q and Esc return to wherever `enter()` recorded (List, Pins, …).
             KeyCode::Char('q') | KeyCode::Esc => {
@@ -448,13 +446,11 @@ pub(crate) fn build_diff_vm(state: &AppState) -> DiffVm {
         .and_then(|pair| pair.local.file_name())
         .and_then(|n| n.to_str())
         .and_then(crate::tui::render::labels::file_ext);
-    let (footer, footer_colored) =
-        crate::tui::footer_with_status(state.status.as_deref(), &diff_footer(state));
+    let footer = FooterVm::status_or_hints(state.status.as_deref(), diff_footer(state));
     DiffVm {
         title: diff_title(state),
         body,
         footer,
-        footer_colored,
         wrap: state.diff_wrap,
         scroll,
         hscroll,
@@ -501,40 +497,18 @@ pub(crate) fn render_diff_vm(
     layout: &mut crate::tui::MouseFrame,
     feedback: &mut crate::tui::render::RenderFeedback,
 ) {
-    let area = frame.area();
-    let area = crate::tui::render_top_bar(
+    render_screen_frame(
         frame,
-        area,
-        &state.settings.theme(),
-        chrome.mouse_enabled,
+        state,
+        chrome,
         layout,
+        Some(&diff.footer),
+        true,
+        |frame, area, _| {
+            feedback.diff_viewport =
+                crate::tui::render_diff_pane_vm(frame, area, diff, &state.settings.theme());
+        },
     );
-    // Hint lines are trimmed to one row (#342); they never wrap.
-    let footer_lines = 1;
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(5), Constraint::Length(footer_lines)])
-        .split(area);
-
-    feedback.diff_viewport =
-        crate::tui::render_diff_pane_vm(frame, chunks[0], diff, &state.settings.theme());
-
-    crate::tui::render_footer(
-        frame,
-        chunks[1],
-        "",
-        &diff.footer,
-        diff.footer_colored,
-        crate::tui::keymap::for_screen(&state.screen),
-        &state.settings.theme(),
-    );
-    if chrome.mouse_enabled {
-        if diff.footer_colored {
-            register_footer_hints(frame, layout, chunks[1], &diff.footer);
-        }
-        let close = crate::tui::render_close_button(frame, area, &state.settings.theme());
-        layout.register(HitTarget::Close, close);
-    }
 }
 
 /// `RevisionDiff` outcome: diff two historical revisions of the same file.
@@ -651,9 +625,8 @@ mod tests {
 
         assert_eq!(
             vm.footer,
-            "upload failed: HTTP 403: Resource not accessible by token"
+            FooterVm::text("upload failed: HTTP 403: Resource not accessible by token")
         );
-        assert!(!vm.footer_colored);
     }
 
     #[test]

@@ -5,7 +5,8 @@ use crate::domain::GistComment;
 use crate::tui::bg::LoopFlow;
 use crate::tui::gist_mutation::MutationRequest;
 use crate::tui::keys::NavAction;
-use crate::tui::render::hints::{register_footer_hints, register_hints};
+use crate::tui::render::hints::register_hints;
+use crate::tui::render::screen_frame::{render_screen_frame, FooterVm};
 use crate::tui::text::comment_lines_count;
 use crate::tui::view_model::ChromeVm;
 use crate::tui::TextInput;
@@ -27,8 +28,7 @@ pub(crate) struct GistDetailVm {
     pub file_cursor: usize,
     pub comments_count: u32,
     pub comments: CommentsPaneVm,
-    pub footer: String,
-    pub footer_colored: bool,
+    pub footer: FooterVm,
     pub description_input: Option<TextInput>,
 }
 
@@ -592,8 +592,7 @@ impl AppState {
 
 /// Gist detail body — usable under Palette-over-GistDetail as well.
 pub(crate) fn build_gist_detail_vm(state: &AppState) -> GistDetailVm {
-    let (footer, footer_colored) =
-        crate::tui::footer_with_status(state.status.as_deref(), crate::tui::MINIMAL_HINT);
+    let footer = FooterVm::status_or_hints(state.status.as_deref(), crate::tui::MINIMAL_HINT);
     let detail = state.detail().cloned().unwrap_or_default();
     let Some(gist_id) = detail.gist_id.as_deref() else {
         return GistDetailVm {
@@ -607,7 +606,6 @@ pub(crate) fn build_gist_detail_vm(state: &AppState) -> GistDetailVm {
             comments_count: 0,
             comments: CommentsPaneVm::PromptLoad,
             footer,
-            footer_colored,
             description_input: state
                 .editing_description
                 .then(|| state.description_input.clone()),
@@ -625,7 +623,6 @@ pub(crate) fn build_gist_detail_vm(state: &AppState) -> GistDetailVm {
             comments_count: 0,
             comments: CommentsPaneVm::PromptLoad,
             footer,
-            footer_colored,
             description_input: state
                 .editing_description
                 .then(|| state.description_input.clone()),
@@ -674,7 +671,6 @@ pub(crate) fn build_gist_detail_vm(state: &AppState) -> GistDetailVm {
         comments_count,
         comments,
         footer,
-        footer_colored,
         description_input,
     }
 }
@@ -749,102 +745,80 @@ pub(crate) fn render_gist_detail_vm(
     layout: &mut MouseFrame,
     feedback: &mut crate::tui::render::RenderFeedback,
 ) {
-    let area = frame.area();
-    let area = crate::tui::render_top_bar(
+    let editing = detail.description_input.as_ref();
+    // The edit modal carries the close button while it is open.
+    let close = editing.is_none();
+    render_screen_frame(
         frame,
-        area,
-        &state.settings.theme(),
-        chrome.mouse_enabled,
+        state,
+        chrome,
         layout,
-    );
-    // Fixed 4-row header (borders + basic-info line + focus tabs); the active tab — the file
-    // list or the comments, never both — fills the rest above the footer.
-    let chunks = ratatui::layout::Layout::default()
-        .direction(ratatui::layout::Direction::Vertical)
-        .constraints([
-            ratatui::layout::Constraint::Length(4),
-            ratatui::layout::Constraint::Min(3),
-            ratatui::layout::Constraint::Length(crate::tui::render::footer_height(
-                &detail.footer,
-                area.width,
-                "",
-                detail.footer_colored,
-            )),
-        ])
-        .split(area);
-    if !detail.missing {
-        render_detail_header_vm(
-            frame,
-            chunks[0],
-            detail,
-            chrome,
-            &state.settings.theme(),
-            layout,
-        );
-        match detail.focus {
-            DetailFocus::Files => render_gist_file_list_vm(
-                frame,
-                chunks[1],
-                detail,
-                chrome,
-                &state.settings.theme(),
-                layout,
-            ),
-            DetailFocus::Comments => render_gist_comments_vm(
-                frame,
-                chunks[1],
-                &detail.comments,
-                &state.settings.theme(),
-                layout,
-                feedback,
-            ),
-        }
-    }
-    crate::tui::render_footer(
-        frame,
-        chunks[2],
-        "",
-        &detail.footer,
-        detail.footer_colored,
-        crate::tui::keymap::for_screen(&state.screen),
-        &state.settings.theme(),
+        Some(&detail.footer),
+        close,
+        |frame, area, layout| {
+            // Fixed 4-row header (borders + basic-info line + focus tabs); the active tab — the file
+            // list or the comments, never both — fills the rest.
+            let chunks = ratatui::layout::Layout::vertical([
+                ratatui::layout::Constraint::Length(4),
+                ratatui::layout::Constraint::Min(3),
+            ])
+            .split(area);
+            if !detail.missing {
+                render_detail_header_vm(
+                    frame,
+                    chunks[0],
+                    detail,
+                    chrome,
+                    &state.settings.theme(),
+                    layout,
+                );
+                match detail.focus {
+                    DetailFocus::Files => render_gist_file_list_vm(
+                        frame,
+                        chunks[1],
+                        detail,
+                        chrome,
+                        &state.settings.theme(),
+                        layout,
+                    ),
+                    DetailFocus::Comments => render_gist_comments_vm(
+                        frame,
+                        chunks[1],
+                        &detail.comments,
+                        &state.settings.theme(),
+                        layout,
+                        feedback,
+                    ),
+                }
+            }
+        },
     );
 
-    let edit_modal = if let Some(input) = &detail.description_input {
-        // The modal covers the file list and tabs; drop their hit regions so a click
-        // behind the modal doesn't move the cursor or switch tabs.
-        layout.clear();
-        Some(crate::tui::render::render_centered_modal_input(
-            frame,
-            "Edit description (Enter apply · Esc cancel)",
-            "",
-            input,
-            "",
-            state.settings.theme().accent,
-            &state.settings.theme(),
-        ))
-    } else {
-        None
+    let Some(input) = editing else {
+        return;
     };
+    // The modal covers the whole screen's controls; drop their hit regions so a click behind it
+    // doesn't move the cursor or switch tabs.
+    layout.clear();
+    let theme = state.settings.theme();
+    let modal = crate::tui::render::render_centered_modal_input(
+        frame,
+        "Edit description (Enter apply · Esc cancel)",
+        "",
+        input,
+        "",
+        theme.accent,
+        &theme,
+    );
     if chrome.mouse_enabled {
-        if let Some(modal) = edit_modal {
-            // The hints are the modal's title, above the description being typed.
-            let title = ratatui::layout::Rect {
-                height: modal.height.min(1),
-                ..modal
-            };
-            register_hints(frame, layout, title, &["Enter apply", "Esc cancel"]);
-        } else if detail.footer_colored {
-            register_footer_hints(frame, layout, chunks[2], &detail.footer);
-        }
-        // When the edit-description modal is open, the close button belongs on it;
-        // otherwise it sits on the full-screen detail view's top-right corner.
-        let close = crate::tui::render_close_button(
-            frame,
-            edit_modal.unwrap_or(area),
-            &state.settings.theme(),
-        );
-        layout.register(HitTarget::Close, close);
+        // The hints are the modal's title, above the description being typed.
+        let title = ratatui::layout::Rect {
+            height: modal.height.min(1),
+            ..modal
+        };
+        register_hints(frame, layout, title, &["Enter apply", "Esc cancel"]);
+        let button = crate::tui::render_close_button(frame, modal, &theme);
+        layout.register(HitTarget::Close, button);
     }
 }
 

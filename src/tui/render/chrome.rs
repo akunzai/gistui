@@ -23,7 +23,7 @@ pub(crate) fn render_close_button(frame: &mut Frame, outer: Rect, theme: &Theme)
 /// unchanged). The icons render as plain text even with the mouse disabled, so the shortcuts
 /// stay visible; their hit-rects are only recorded in `layout` when `mouse_enabled`, matching
 /// every other clickable region.
-pub(crate) fn render_top_bar(
+pub(super) fn render_top_bar(
     frame: &mut Frame,
     area: Rect,
     theme: &Theme,
@@ -124,16 +124,6 @@ pub(crate) fn render_compact_gist_bg_vm(
 /// The default (idle) footer hint on screens that used to show a long per-screen key dump.
 pub(crate) const MINIMAL_HINT: &str = "; Menu · Ctrl+p Palette";
 
-/// Footer text + whether to colourise it: a one-shot `state.status` message (shown plain) when
-/// present, else the colourised key `hints`. Shared by every screen so action results/errors
-/// surface consistently and are never swallowed by a hard-coded footer (see #72, #66).
-pub(crate) fn footer_with_status(status: Option<&str>, hints: &str) -> (String, bool) {
-    match status {
-        Some(message) => (message.to_string(), false),
-        None => (hints.to_string(), true),
-    }
-}
-
 /// Greedy word-wrap line count, matching how `Paragraph` with `Wrap { trim: true }` breaks
 /// space-separated words at `width`. Used to size the footer block to its content.
 pub(crate) fn wrap_line_count(text: &str, width: u16) -> u16 {
@@ -171,24 +161,6 @@ pub(crate) fn wrap_line_count(text: &str, width: u16) -> u16 {
         }
     }
     lines
-}
-
-/// Height to reserve for a screen's footer `Layout` row: `0` when both `text` and `title` are
-/// empty (the footer fully collapses), else the wrapped line count for `text` plus one row when
-/// `title` is non-empty (ratatui's [`Block::title`] always consumes a row, even without borders).
-pub(crate) fn footer_height(text: &str, width: u16, title: &str, colored: bool) -> u16 {
-    if text.is_empty() && title.is_empty() {
-        return 0;
-    }
-    let content = if text.is_empty() {
-        0
-    } else if colored {
-        // Coloured hint lines are trimmed to one row by [`fit_hints`] (#342).
-        1
-    } else {
-        wrap_line_count(text, width.saturating_sub(2)).max(1)
-    };
-    content + u16::from(!title.is_empty())
 }
 
 /// Colour a command key by what its action does, so destructive and mutating keys stand apart
@@ -242,72 +214,6 @@ pub(crate) fn hint_line(text: &str, bindings: &[Binding], theme: &Theme) -> Line
         }
     }
     Line::from(spans)
-}
-
-/// The shared footer block: plain text with horizontal padding, no border (the old dim top
-/// divider was removed to reclaim a row and keep the chrome minimal). The repo URL, app
-/// version, and update-check status used to live in the footer but have moved to Help → About
-/// (see `about_topic_lines`).
-pub(crate) fn footer_block(title: &str, theme: &Theme) -> Block<'static> {
-    let mut block = Block::default()
-        .borders(Borders::NONE)
-        .style(theme.base_style())
-        .padding(Padding::horizontal(1));
-    // ratatui treats even an empty `.title("")` as a top title row, which would leave zero
-    // inner height when the footer chunk is only one row tall — see `Block::inner`.
-    if !title.is_empty() {
-        block = block.title(title.to_string());
-    }
-    block
-}
-
-/// Render a command footer into `area`. `colored` accents the command keys; pass `false` for
-/// plain text (filter input, status messages) that is not a key/label list.
-pub(crate) fn render_footer(
-    frame: &mut Frame,
-    area: Rect,
-    title: &str,
-    text: &str,
-    colored: bool,
-    bindings: &[Binding],
-    theme: &Theme,
-) {
-    let inner = area.width.saturating_sub(2) as usize;
-    let text = if colored {
-        fit_hints(text, inner)
-    } else {
-        text.to_string()
-    };
-    let para = if colored {
-        Paragraph::new(hint_line(&text, bindings, theme))
-    } else {
-        Paragraph::new(text)
-    };
-    frame.render_widget(
-        para.style(theme.base_style())
-            .wrap(Wrap { trim: true })
-            .block(footer_block(title, theme)),
-        area,
-    );
-}
-
-/// Like [`render_footer`] but draws a prebuilt styled `line`, used for active text inputs
-/// so the cursor can be reverse-highlighted at its real position.
-pub(crate) fn render_footer_line(
-    frame: &mut Frame,
-    area: Rect,
-    title: &str,
-    line: Line,
-    theme: &Theme,
-    _layout: &mut MouseFrame,
-) {
-    frame.render_widget(
-        Paragraph::new(line)
-            .style(theme.base_style())
-            .wrap(Wrap { trim: true })
-            .block(footer_block(title, theme)),
-        area,
-    );
 }
 
 /// A styled line for an active inline text input: `prefix`, then the input text with a
@@ -723,18 +629,6 @@ mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     #[test]
-    fn footer_with_status_prefers_status_else_colourised_hints() {
-        // A one-shot status message wins and is shown plain (not key-colourised).
-        let (msg, colored) = footer_with_status(Some("already in sync"), "↑↓ move · q back");
-        assert_eq!(msg, "already in sync");
-        assert!(!colored);
-        // Otherwise the key hints render, colourised.
-        let (hint, colored) = footer_with_status(None, "↑↓ move · q back");
-        assert_eq!(hint, "↑↓ move · q back");
-        assert!(colored);
-    }
-
-    #[test]
     fn spinner_glyph_cycles_through_frames_and_wraps() {
         // Adjacent ticks advance the frame; the cycle wraps after a full revolution.
         assert_ne!(spinner_glyph(0), spinner_glyph(1));
@@ -834,26 +728,6 @@ mod tests {
         assert_eq!(wrap_line_count("aaaaaaaaaa", 5), 2);
         assert_eq!(wrap_line_count("aaaaaaaaaaa", 5), 3);
         assert_eq!(wrap_line_count("ab aaaaaaaaaa", 5), 3);
-    }
-
-    #[test]
-    fn footer_height_collapses_to_zero_when_empty_else_wraps() {
-        assert_eq!(footer_height("", 100, "", false), 0);
-        assert_eq!(footer_height("? Help", 100, "", false), 1);
-        assert_eq!(footer_height("aaa bbb ccc", 9, "", false), 2); // 2 wrapped lines at inner width 7
-        assert_eq!(footer_height("/x_", 100, "Filter", false), 2); // title row + 1 content line
-        assert_eq!(footer_height("aaa bbb ccc", 9, "", true), 1); // hints stay one row (#342)
-    }
-
-    #[test]
-    fn minimal_hint_shows_menu_and_palette_shortcuts() {
-        assert_eq!(MINIMAL_HINT, "; Menu · Ctrl+p Palette");
-        let (hint, colored) = footer_with_status(None, MINIMAL_HINT);
-        assert_eq!(hint, "; Menu · Ctrl+p Palette");
-        assert!(colored);
-        let (status, colored) = footer_with_status(Some("Downloaded file.txt"), MINIMAL_HINT);
-        assert_eq!(status, "Downloaded file.txt");
-        assert!(!colored);
     }
 
     #[test]

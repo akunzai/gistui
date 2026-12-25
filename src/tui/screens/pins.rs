@@ -2,28 +2,21 @@
 //! file (issue #287, Phase 2).
 
 use crate::tui::keys::{apply_list_cursor_nav, NavAction};
-use crate::tui::render::hints::{register_footer_hints, register_hints};
 use crate::tui::render::list_pane::{
     render_list_pane, ListPaneEmpty, ListPaneVm, RowEmphasis, RowVm,
 };
+use crate::tui::render::screen_frame::{render_screen_frame, FooterVm};
 use crate::tui::render::text_fit::PaneTitleVm;
 use crate::tui::sync::SyncIntent;
 use crate::tui::view_model::ChromeVm;
-use crate::tui::{AppState, HelpTopic, HitTarget, KeyOutcome, MouseFrame, PaneTarget, RowTarget};
+use crate::tui::{AppState, HelpTopic, KeyOutcome, MouseFrame, PaneTarget, RowTarget};
 use crossterm::event::KeyCode;
-use ratatui::{
-    layout::{Constraint, Direction, Layout},
-    Frame,
-};
+use ratatui::Frame;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PinsVm {
     pub pane: ListPaneVm,
-    pub filtering: bool,
-    pub filter_query: crate::tui::text_input::TextInput,
-    pub footer_title: String,
-    pub footer: String,
-    pub footer_colored: bool,
+    pub footer: FooterVm,
 }
 
 pub(crate) const HELP_TOPIC: HelpTopic = HelpTopic::Pins;
@@ -271,16 +264,13 @@ fn pin_row_text(state: &AppState, index: usize, now: i64) -> String {
 /// Pins body only — usable under Palette-over-Pins as well.
 pub(crate) fn build_pins_vm(state: &AppState) -> PinsVm {
     let pins = state.pins().cloned().unwrap_or_default();
-    let (footer_title, footer, footer_colored) = if pins.filtering {
-        (
-            "Filter (↑↓ move · Enter apply · Esc clear)".to_string(),
-            format!("/{}_", pins.filter_query),
-            false,
-        )
+    let footer = if pins.filtering {
+        FooterVm::input("/", pins.filter_query.clone(), "")
+            .with_title("Filter (↑↓ move · Enter apply · Esc clear)")
+            .with_clickable(&["Enter apply", "Esc clear"])
     } else {
         let hints = crate::tui::keymap::footer_hints(&state.screen);
-        let (footer, colored) = crate::tui::footer_with_status(state.status.as_deref(), &hints);
-        (PINS_STATUS_LEGEND.to_string(), footer, colored)
+        FooterVm::status_or_hints(state.status.as_deref(), hints).with_title(PINS_STATUS_LEGEND)
     };
 
     let visible = state.visible_pin_indices();
@@ -341,11 +331,7 @@ pub(crate) fn build_pins_vm(state: &AppState) -> PinsVm {
             hscroll: pins.cursor.hscroll,
             scrollbar: false,
         },
-        filtering: pins.filtering,
-        filter_query: pins.filter_query.clone(),
-        footer_title,
         footer,
-        footer_colored,
     }
 }
 
@@ -356,72 +342,25 @@ pub(crate) fn render_pins_vm(
     chrome: &ChromeVm,
     layout: &mut MouseFrame,
 ) {
-    let area = frame.area();
-    let area = crate::tui::render_top_bar(
+    render_screen_frame(
         frame,
-        area,
-        &state.settings.theme(),
-        chrome.mouse_enabled,
+        state,
+        chrome,
         layout,
+        Some(&pins.footer),
+        true,
+        |frame, area, layout| {
+            render_list_pane(
+                frame,
+                area,
+                &pins.pane,
+                &state.settings.theme(),
+                chrome.mouse_enabled,
+                layout,
+                PaneTarget::List,
+            );
+        },
     );
-    // Sync feedback (e.g. "already in sync") is carried in the Pins VM footer (see #72 / #241).
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Min(3),
-            Constraint::Length(crate::tui::render::footer_height(
-                &pins.footer,
-                area.width,
-                &pins.footer_title,
-                pins.footer_colored,
-            )),
-        ])
-        .split(area);
-
-    render_list_pane(
-        frame,
-        chunks[0],
-        &pins.pane,
-        &state.settings.theme(),
-        chrome.mouse_enabled,
-        layout,
-        PaneTarget::List,
-    );
-
-    if pins.filtering {
-        crate::tui::render::render_footer_line(
-            frame,
-            chunks[1],
-            &pins.footer_title,
-            crate::tui::render::input_line("/", &pins.filter_query, ""),
-            &state.settings.theme(),
-            layout,
-        );
-    } else {
-        crate::tui::render_footer(
-            frame,
-            chunks[1],
-            &pins.footer_title,
-            &pins.footer,
-            pins.footer_colored,
-            crate::tui::keymap::for_screen(&state.screen),
-            &state.settings.theme(),
-        );
-    }
-    if chrome.mouse_enabled {
-        if pins.filtering {
-            // The hints are the footer's title, above the query being typed.
-            let title = ratatui::layout::Rect {
-                height: chunks[1].height.min(1),
-                ..chunks[1]
-            };
-            register_hints(frame, layout, title, &["Enter apply", "Esc clear"]);
-        } else if pins.footer_colored {
-            register_footer_hints(frame, layout, chunks[1], &pins.footer);
-        }
-        let close = crate::tui::render_close_button(frame, area, &state.settings.theme());
-        layout.register(HitTarget::Close, close);
-    }
 }
 
 #[cfg(test)]

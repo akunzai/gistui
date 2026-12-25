@@ -355,8 +355,8 @@ applying the stored-versus-absolute rule, saving, and describing what changed. T
   activation to the active screen. The mouse module knows no Gist or navigation policy.
 - Key hints register `HitTarget::Key` through `src/tui/render/hints.rs`, and a click replays the
   key through `handle_key_with`, so mouse and keyboard cannot diverge. Regions are found in the
-  *painted* buffer: a wrapped or clipped hint is not clickable rather than misplaced. A new
-  footer or modal calls `register_footer_hints` / `register_hints` after painting.
+  *painted* buffer: a wrapped or clipped hint is not clickable rather than misplaced. A
+  footer registers its own `·` hints (`FooterVm`; hints in a title or prose go through `with_clickable`); a new modal calls `register_hints` after painting.
 - The second press of a double-click reaches a hint only if the first landed on the same hint of
   the same screen (`MouseSession::repeats_target`), so it cannot answer a confirm it just opened.
 - The "Working…" overlay clears the frame and registers only `HitTarget::CancelTask`, handled in
@@ -401,7 +401,7 @@ Narrow-terminal reflow (issue #342), also in `src/tui/render/text_fit.rs` — di
 ## Render modules
 
 `src/tui/render/mod.rs` is the rendering façade: it paints the canvas and dispatches `ScreenVm`.
-Keep focused helpers in its children: `src/tui/render/labels.rs` owns gist/file/time and diff labels; `src/tui/render/diff_view.rs` owns highlighted diff painting (screens enter through `render_diff_pane_vm`); and `src/tui/render/chrome.rs` owns top bars, footers, modals, loading overlays, and palette rows.
+Keep focused helpers in its children: `src/tui/render/labels.rs` owns gist/file/time and diff labels; `src/tui/render/diff_view.rs` owns highlighted diff painting (screens enter through `render_diff_pane_vm`); `src/tui/render/screen_frame.rs` owns what surrounds a full-screen body: a screen hands `render_screen_frame` a `FooterVm` and a body painter, and never sizes, paints or registers its own top bar, footer or close button (#626); and `src/tui/render/chrome.rs` owns the pieces it is built from, plus modals, loading overlays, and palette rows.
 
 ## Terminal lifecycle
 

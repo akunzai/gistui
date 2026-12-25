@@ -167,8 +167,12 @@ impl AppState {
             | Screen::Gists(_)
             | Screen::GistDetail(_)
             | Screen::Revisions(_)
-            | Screen::Preview(_) => self.status = None,
-            _ => {}
+            | Screen::Preview(_)
+            | Screen::Diff(_)
+            | Screen::Config(_) => self.status = None,
+            // Confirm manages its own status; under Help and the Palette a pending one belongs to
+            // the screen behind them.
+            Screen::Confirm(_) | Screen::Help(_) | Screen::Palette(_) => {}
         }
     }
 

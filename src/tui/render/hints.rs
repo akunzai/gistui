@@ -11,7 +11,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::{buffer::Buffer, layout::Rect, Frame};
 use std::ops::Range;
 
-/// Register a one-row `·`-separated footer, trimmed to `area` the way `render_footer` trims it.
+/// Register a one-row `·`-separated footer, trimmed to `area` the way `FooterVm::paint` trims it.
 pub(crate) fn register_footer_hints(
     frame: &mut Frame,
     layout: &mut MouseFrame,

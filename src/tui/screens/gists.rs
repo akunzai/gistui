@@ -2,29 +2,22 @@
 //! file (issue #287, Phase 2).
 
 use crate::tui::keys::{apply_list_cursor_nav, NavAction};
-use crate::tui::render::hints::{register_footer_hints, register_hints};
 use crate::tui::render::list_pane::{
     render_list_pane, ListPaneEmpty, ListPaneVm, RowEmphasis, RowVm,
 };
+use crate::tui::render::screen_frame::{render_screen_frame, FooterVm};
 use crate::tui::render::text_fit::PaneTitleVm;
 use crate::tui::render::{MARK_FORK, MARK_STARRED};
 use crate::tui::view_model::ChromeVm;
-use crate::tui::{AppState, HelpTopic, HitTarget, KeyOutcome, MouseFrame, PaneTarget, RowTarget};
+use crate::tui::{AppState, HelpTopic, KeyOutcome, MouseFrame, PaneTarget, RowTarget};
 use crossterm::event::KeyCode;
-use ratatui::{
-    layout::{Constraint, Direction, Layout},
-    Frame,
-};
+use ratatui::Frame;
 
 /// Gist-manager list presentation (#250).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GistsVm {
     pub pane: ListPaneVm,
-    pub filtering: bool,
-    pub filter_query: crate::tui::text_input::TextInput,
-    pub footer_title: String,
-    pub footer: String,
-    pub footer_colored: bool,
+    pub footer: FooterVm,
 }
 
 pub(crate) const HELP_TOPIC: HelpTopic = HelpTopic::GistManager;
@@ -180,16 +173,13 @@ fn gist_group_row_text(state: &AppState, g: &crate::domain::GistGroup, now: u64)
 
 pub(crate) fn build_gists_vm(state: &AppState) -> GistsVm {
     let gm = state.gist_manager().cloned().unwrap_or_default();
-    let (footer_title, footer, footer_colored) = if gm.filtering {
-        (
-            "Filter (↑↓ move · Enter apply · Esc clear)".to_string(),
-            format!("/{}_", gm.filter_query),
-            false,
-        )
+    let footer = if gm.filtering {
+        FooterVm::input("/", gm.filter_query.clone(), "")
+            .with_title("Filter (↑↓ move · Enter apply · Esc clear)")
+            .with_clickable(&["Enter apply", "Esc clear"])
     } else {
         let hints = crate::tui::keymap::footer_hints(&state.screen);
-        let (footer, colored) = crate::tui::footer_with_status(state.status.as_deref(), &hints);
-        (String::new(), footer, colored)
+        FooterVm::status_or_hints(state.status.as_deref(), hints)
     };
 
     let groups = state.visible_gist_groups();
@@ -244,11 +234,7 @@ pub(crate) fn build_gists_vm(state: &AppState) -> GistsVm {
             hscroll: gm.cursor.hscroll,
             scrollbar: false,
         },
-        filtering: gm.filtering,
-        filter_query: gm.filter_query.clone(),
-        footer_title,
         footer,
-        footer_colored,
     }
 }
 
@@ -259,72 +245,25 @@ pub(crate) fn render_gists_vm(
     chrome: &ChromeVm,
     layout: &mut MouseFrame,
 ) {
-    let area = frame.area();
-    let area = crate::tui::render_top_bar(
+    render_screen_frame(
         frame,
-        area,
-        &state.settings.theme(),
-        chrome.mouse_enabled,
+        state,
+        chrome,
         layout,
+        Some(&gists.footer),
+        true,
+        |frame, area, layout| {
+            render_list_pane(
+                frame,
+                area,
+                &gists.pane,
+                &state.settings.theme(),
+                chrome.mouse_enabled,
+                layout,
+                PaneTarget::List,
+            );
+        },
     );
-    // Footer: filter input while filtering, else status or hints (see #72 / #250).
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Min(3),
-            Constraint::Length(crate::tui::render::footer_height(
-                &gists.footer,
-                area.width,
-                &gists.footer_title,
-                gists.footer_colored,
-            )),
-        ])
-        .split(area);
-
-    render_list_pane(
-        frame,
-        chunks[0],
-        &gists.pane,
-        &state.settings.theme(),
-        chrome.mouse_enabled,
-        layout,
-        PaneTarget::List,
-    );
-
-    if gists.filtering {
-        crate::tui::render::render_footer_line(
-            frame,
-            chunks[1],
-            &gists.footer_title,
-            crate::tui::render::input_line("/", &gists.filter_query, ""),
-            &state.settings.theme(),
-            layout,
-        );
-    } else {
-        crate::tui::render_footer(
-            frame,
-            chunks[1],
-            &gists.footer_title,
-            &gists.footer,
-            gists.footer_colored,
-            crate::tui::keymap::for_screen(&state.screen),
-            &state.settings.theme(),
-        );
-    }
-    if chrome.mouse_enabled {
-        if gists.filtering {
-            // The hints are the footer's title, above the query being typed.
-            let title = ratatui::layout::Rect {
-                height: chunks[1].height.min(1),
-                ..chunks[1]
-            };
-            register_hints(frame, layout, title, &["Enter apply", "Esc clear"]);
-        } else if gists.footer_colored {
-            register_footer_hints(frame, layout, chunks[1], &gists.footer);
-        }
-        let close = crate::tui::render_close_button(frame, area, &state.settings.theme());
-        layout.register(HitTarget::Close, close);
-    }
 }
 
 #[cfg(test)]
@@ -742,7 +681,7 @@ mod tests {
         }
         state.status = Some("Compacted g1".into());
         let g = build_gists_vm(&state);
-        assert!(!g.footer_colored);
+        assert!(!g.footer.is_hints());
         assert!(g.footer.contains("Compacted"));
     }
 }

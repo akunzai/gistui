@@ -43,7 +43,6 @@ pub(crate) fn build_view_model(state: &AppState) -> ViewModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tui::screens::list::ListFooterVm;
     use crate::tui::{initial_state, Screen};
 
     #[test]
@@ -55,10 +54,7 @@ mod tests {
         let ScreenVm::List(list) = build_view_model(&state).screen else {
             panic!("expected List");
         };
-        let ListFooterVm::Hints { text } = list.footer else {
-            panic!("expected List hints");
-        };
-        assert!(text.contains("Enter diff") && text.contains("d download"));
+        assert!(list.footer.contains("Enter diff") && list.footer.contains("d download"));
 
         state.screen = Screen::Pins(Box::default());
         let ScreenVm::Pins(pins) = build_view_model(&state).screen else {
@@ -66,7 +62,8 @@ mod tests {
         };
         assert!(pins.footer.contains("s sync") && pins.footer.contains("x unpin"));
         assert!(
-            pins.footer_title.contains("✓ synced") && pins.footer_title.contains("↓ gist changed")
+            pins.footer.title().contains("✓ synced")
+                && pins.footer.title().contains("↓ gist changed")
         );
 
         state.screen = Screen::Gists(Box::default());

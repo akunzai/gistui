@@ -2,17 +2,18 @@
 //! colocated in one file (issue #287, Phase 2).
 
 use crate::tui::keys::NavAction;
+use crate::tui::render::screen_frame::render_screen_frame;
 use crate::tui::view_model::ChromeVm;
 use crate::tui::{
-    AppState, ConfigField, HelpTopic, HitTarget, KeyOutcome, MouseFrame, PaneHit, PaneTarget,
-    RowTarget, Screen,
+    AppState, ConfigField, HelpTopic, KeyOutcome, MouseFrame, PaneHit, PaneTarget, RowTarget,
+    Screen,
 };
 use crossterm::event::KeyCode;
 use ratatui::{
     layout::{Constraint, Direction, Layout},
     style::{Modifier, Style},
     text::Line,
-    widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph},
+    widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph, Wrap},
     Frame,
 };
 
@@ -36,6 +37,7 @@ pub(crate) fn wheel_step() -> usize {
 
 impl AppState {
     pub(crate) fn handle_key_config(&mut self, code: KeyCode) -> KeyOutcome {
+        self.status = None;
         let n = ConfigField::ALL.len();
         match code {
             KeyCode::Char('q') | KeyCode::Esc => {
@@ -151,81 +153,85 @@ pub(crate) fn render_config_vm(
     chrome: &ChromeVm,
     layout: &mut MouseFrame,
 ) {
-    let area = frame.area();
-    let area = crate::tui::render_top_bar(
+    render_screen_frame(
         frame,
-        area,
-        &state.settings.theme(),
-        chrome.mouse_enabled,
+        state,
+        chrome,
         layout,
-    );
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Min(3),
-            Constraint::Length(1),
-            Constraint::Length(1),
-        ])
-        .split(area);
-    let items: Vec<ListItem> = config
-        .rows
-        .iter()
-        .map(|row| ListItem::new(row.clone()))
-        .collect();
-    let mut list_state = ListState::default().with_selected(Some(config.selected));
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .title(crate::tui::render::fit_block_title(
-            " Settings ",
-            chunks[0].width,
-        ))
-        .title_bottom(Line::from(
-            " Esc close · Enter/←/→ change · saved on change ",
-        ))
-        .style(state.settings.theme().base_style())
-        .border_style(Style::default().fg(state.settings.theme().accent));
-    let list = List::new(items)
-        .block(block)
-        .highlight_style(
-            Style::default()
-                .bg(state.settings.theme().accent)
-                .fg(state.settings.theme().fg_on_accent)
-                .add_modifier(Modifier::BOLD),
-        )
-        .highlight_symbol("▸ ");
-    frame.render_stateful_widget(list, chunks[0], &mut list_state);
-    if chrome.mouse_enabled {
-        let bottom = ratatui::layout::Rect {
-            y: chunks[0].bottom().saturating_sub(1),
-            height: chunks[0].height.min(1),
-            ..chunks[0]
-        };
-        crate::tui::render::hints::register_hints(frame, layout, bottom, &["Esc close"]);
-        let close = crate::tui::render_close_button(frame, chunks[0], &state.settings.theme());
-        layout.register(HitTarget::Close, close);
-        layout.register_pane(
-            PaneTarget::List,
-            PaneHit {
-                rect: chunks[0],
-                offset: 0,
-            },
-            config.rows.len(),
-        );
-    }
-    if let Some(ref status) = config.status {
-        frame.render_widget(
-            Paragraph::new(status.as_str())
-                .style(Style::default().fg(state.settings.theme().accent)),
-            chunks[1],
-        );
-    }
-    frame.render_widget(
-        Paragraph::new(
-            " File-only: skip_dirs · ~/.config/gistui/config.toml (or $XDG_CONFIG_HOME)",
-        )
-        .style(Style::default().fg(state.settings.theme().dim)),
-        chunks[2],
+        None,
+        true,
+        |frame, area, layout| {
+            let status_rows = config.status.as_deref().map_or(1, |status| {
+                crate::tui::render::wrap_line_count(status, area.width)
+            });
+            let chunks = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([
+                    Constraint::Min(3),
+                    Constraint::Length(status_rows),
+                    Constraint::Length(1),
+                ])
+                .split(area);
+            let items: Vec<ListItem> = config
+                .rows
+                .iter()
+                .map(|row| ListItem::new(row.clone()))
+                .collect();
+            let mut list_state = ListState::default().with_selected(Some(config.selected));
+            let block = Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .title(crate::tui::render::fit_block_title(
+                    " Settings ",
+                    chunks[0].width,
+                ))
+                .title_bottom(Line::from(
+                    " Esc close · Enter/←/→ change · saved on change ",
+                ))
+                .style(state.settings.theme().base_style())
+                .border_style(Style::default().fg(state.settings.theme().accent));
+            let list = List::new(items)
+                .block(block)
+                .highlight_style(
+                    Style::default()
+                        .bg(state.settings.theme().accent)
+                        .fg(state.settings.theme().fg_on_accent)
+                        .add_modifier(Modifier::BOLD),
+                )
+                .highlight_symbol("▸ ");
+            frame.render_stateful_widget(list, chunks[0], &mut list_state);
+            if chrome.mouse_enabled {
+                let bottom = ratatui::layout::Rect {
+                    y: chunks[0].bottom().saturating_sub(1),
+                    height: chunks[0].height.min(1),
+                    ..chunks[0]
+                };
+                crate::tui::render::hints::register_hints(frame, layout, bottom, &["Esc close"]);
+                layout.register_pane(
+                    PaneTarget::List,
+                    PaneHit {
+                        rect: chunks[0],
+                        offset: 0,
+                    },
+                    config.rows.len(),
+                );
+            }
+            if let Some(ref status) = config.status {
+                frame.render_widget(
+                    Paragraph::new(status.as_str())
+                        .style(Style::default().fg(state.settings.theme().accent))
+                        .wrap(Wrap { trim: true }),
+                    chunks[1],
+                );
+            }
+            frame.render_widget(
+                Paragraph::new(
+                    " File-only: skip_dirs · ~/.config/gistui/config.toml (or $XDG_CONFIG_HOME)",
+                )
+                .style(Style::default().fg(state.settings.theme().dim)),
+                chunks[2],
+            );
+        },
     );
 }
 
