@@ -339,7 +339,8 @@ Mouse (on by default; disable with mouse = false in config or --no-mouse)
   Divider    drag the line between the two List panes to resize them; double-click
              it to restore the default 40/60 (resets on every launch)
   Key hints  click a key in the footer or a confirm to press it (n/N, y/Y: click the
-             letter); the hint under the pointer is highlighted
+             letter); the hint under the pointer is highlighted, and a dimmed one
+             does nothing right now
   Tab click  switch Files / Comments on the Gist details screen
   [✕] btn    close / go back on any pop-up screen
   Top bar    click (g)ists / (P)ins / (C)onfig / (?)Help (top-right, every screen)

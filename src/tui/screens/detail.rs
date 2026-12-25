@@ -592,7 +592,7 @@ impl AppState {
 
 /// Gist detail body — usable under Palette-over-GistDetail as well.
 pub(crate) fn build_gist_detail_vm(state: &AppState) -> GistDetailVm {
-    let footer = FooterVm::status_or_hints(state.status.as_deref(), crate::tui::MINIMAL_HINT);
+    let footer = FooterVm::status_or_hints(state, crate::tui::MINIMAL_HINT);
     let detail = state.detail().cloned().unwrap_or_default();
     let Some(gist_id) = detail.gist_id.as_deref() else {
         return GistDetailVm {

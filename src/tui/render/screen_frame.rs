@@ -3,8 +3,8 @@
 //! left over; sizing, painting and clickable hints cannot then disagree about it (#626).
 
 use super::chrome::{hint_line, input_line, render_close_button, render_top_bar, wrap_line_count};
-use super::fit_hints;
 use super::hints::{register_footer_hints, register_hints};
+use super::{fit_hints, hint_token};
 use crate::tui::view_model::ChromeVm;
 use crate::tui::{keymap, AppState, HitTarget, MouseFrame, TextInput};
 use ratatui::{
@@ -27,8 +27,9 @@ pub(crate) struct FooterVm {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum FooterBody {
-    /// `·`-separated key hints: coloured, trimmed to one row, clickable.
-    Hints(String),
+    /// `·`-separated key hints: coloured, trimmed to one row, clickable. Those led by a key in
+    /// `inert` would do nothing right now, so they are dimmed and not clickable.
+    Hints { text: String, inert: Vec<String> },
     /// Prose, wrapped so none of it is lost.
     Text(String),
     /// A live text input.
@@ -49,11 +50,18 @@ impl FooterVm {
     }
 
     /// A one-shot status when there is one, else the key hints it stands in for.
-    pub(crate) fn status_or_hints(status: Option<&str>, hints: impl Into<String>) -> Self {
-        match status {
-            Some(message) => Self::text(message),
-            None => Self::new(FooterBody::Hints(hints.into())),
+    pub(crate) fn status_or_hints(state: &AppState, hints: impl Into<String>) -> Self {
+        if let Some(message) = &state.status {
+            return Self::text(message);
         }
+        let text = hints.into();
+        let inert = text
+            .split('·')
+            .map(hint_token)
+            .filter(|key| !keymap::hint_is_live(state, key))
+            .map(str::to_string)
+            .collect();
+        Self::new(FooterBody::Hints { text, inert })
     }
 
     pub(crate) fn text(text: impl Into<String>) -> Self {
@@ -81,7 +89,7 @@ impl FooterVm {
     /// The body as plain text; an input shows its cursor as `_`, the cell it takes when painted.
     fn plain(&self) -> String {
         match &self.body {
-            FooterBody::Hints(text) | FooterBody::Text(text) => text.clone(),
+            FooterBody::Hints { text, .. } | FooterBody::Text(text) => text.clone(),
             FooterBody::Input {
                 prefix,
                 input,
@@ -95,7 +103,7 @@ impl FooterVm {
         let text = self.plain();
         let body = match &self.body {
             _ if text.is_empty() => 0,
-            FooterBody::Hints(_) => 1,
+            FooterBody::Hints { .. } => 1,
             _ => wrap_line_count(&text, width.saturating_sub(2)),
         };
         body + u16::from(!self.title.is_empty())
@@ -104,10 +112,10 @@ impl FooterVm {
     fn paint(&self, frame: &mut Frame, area: Rect, state: &AppState) {
         let theme = state.settings.theme();
         let para = match &self.body {
-            FooterBody::Hints(text) => {
+            FooterBody::Hints { text, inert } => {
                 let text = fit_hints(text, area.width.saturating_sub(2) as usize);
-                let bindings = keymap::for_screen(&state.screen);
-                Paragraph::new(hint_line(&text, bindings, &theme))
+                let bindings = keymap::for_screen(state.screen_under_palette());
+                Paragraph::new(hint_line(&text, bindings, inert, &theme))
             }
             FooterBody::Text(text) => Paragraph::new(text.clone()),
             FooterBody::Input {
@@ -132,8 +140,8 @@ impl FooterVm {
     }
 
     fn register(&self, frame: &mut Frame, area: Rect, layout: &mut MouseFrame) {
-        if let FooterBody::Hints(text) = &self.body {
-            register_footer_hints(frame, layout, area, text);
+        if let FooterBody::Hints { text, inert } = &self.body {
+            register_footer_hints(frame, layout, area, text, inert);
         }
         // Hints in the title must not match the same words typed into the input below it.
         let clickable = if self.title.is_empty() {
@@ -159,7 +167,7 @@ impl FooterVm {
     }
 
     pub(crate) fn is_hints(&self) -> bool {
-        matches!(self.body, FooterBody::Hints(_))
+        matches!(self.body, FooterBody::Hints { .. })
     }
 }
 
@@ -199,23 +207,28 @@ pub(crate) fn render_screen_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tui::render::hints::hint_keys;
     use crate::tui::render::MINIMAL_HINT;
     use crate::tui::test_support::{
-        click_painted, enter_hunk_diff, paint, pins_mut, pins_ref, state_with_two_gists,
+        click_painted, enter_hunk_diff, paint, painted_at, pins_mut, pins_ref,
+        state_with_selection, state_with_two_gists,
     };
-    use crate::tui::{initial_state, Screen};
+    use crate::tui::{initial_state, FocusPane, KeyOutcome, PreviewState, Screen};
     use crossterm::event::{KeyCode, KeyModifiers};
 
     #[test]
     fn a_status_replaces_the_hints() {
-        let status = FooterVm::status_or_hints(Some("already in sync"), MINIMAL_HINT);
+        let mut state = initial_state();
+        assert!(FooterVm::status_or_hints(&state, MINIMAL_HINT).is_hints());
+        state.set_status("already in sync");
+        let status = FooterVm::status_or_hints(&state, MINIMAL_HINT);
         assert!(!status.is_hints() && status.contains("already in sync"));
-        assert!(FooterVm::status_or_hints(None, MINIMAL_HINT).is_hints());
     }
 
     #[test]
     fn height_fits_the_content() {
-        let hints = |text: &str| FooterVm::status_or_hints(None, text);
+        let state = initial_state();
+        let hints = |text: &str| FooterVm::status_or_hints(&state, text);
         assert_eq!(hints("").height(100), 0);
         assert_eq!(hints("aaa bbb ccc").height(9), 1); // hints are trimmed, not wrapped (#342)
         assert_eq!(FooterVm::text("aaa bbb ccc").height(9), 2); // inner width 7
@@ -330,6 +343,139 @@ mod tests {
                 let painted = std::panic::catch_unwind(|| paint(state, width, height));
                 assert!(painted.is_ok(), "{width}x{height}: {:?}", state.screen);
             }
+        }
+    }
+
+    fn footer_vm(state: &AppState) -> FooterVm {
+        use crate::tui::screens::ScreenVm;
+        match crate::tui::build_view_model(state).screen {
+            ScreenVm::List(vm) => vm.footer,
+            ScreenVm::Pins(vm) => vm.footer,
+            ScreenVm::Gists(vm) => vm.footer,
+            ScreenVm::Diff(vm) => vm.footer,
+            ScreenVm::Preview(vm) => vm.footer,
+            _ => unreachable!("no hint footer"),
+        }
+    }
+
+    /// A lit hint does something when pressed, even if only to say why it cannot; a dimmed one
+    /// does nothing, by key or by click.
+    #[test]
+    fn a_hint_is_dimmed_exactly_when_its_key_does_nothing() {
+        let mut states = Vec::new();
+        let pair = state_with_selection();
+        let mut foreign = pair.clone();
+        foreign.gist_catalog.starred = std::mem::take(&mut foreign.gist_catalog.owned);
+        let mut binary = pair.clone();
+        for gist in &mut binary.gist_catalog.owned {
+            gist.filename = "logo.png".into();
+        }
+        let mut pinned = binary.clone();
+        let gist = &pinned.gist_catalog.owned[0];
+        pinned.pinned = vec![crate::domain::PinnedMapping::fixture(
+            "/tmp/logo.png",
+            &gist.gist_id,
+            &gist.filename,
+        )];
+        let mut no_match = pair.clone();
+        for c in "zzzz".chars() {
+            no_match.filter_query.insert(c);
+            no_match.local_filter_query.insert(c);
+        }
+        for (name, base) in [
+            ("empty", initial_state()),
+            ("gists", state_with_two_gists()),
+            ("pair", pair),
+            ("foreign", foreign),
+            ("binary", binary),
+            ("pinned binary", pinned),
+            ("no match", no_match),
+        ] {
+            for focus in [FocusPane::Local, FocusPane::Gist] {
+                for screen in [
+                    Screen::List,
+                    Screen::Pins(Box::default()),
+                    Screen::Gists(Box::default()),
+                    Screen::Preview(Box::new(PreviewState {
+                        gist_file: Some(crate::domain::GistFileRef::id_name("g", "a.txt")),
+                        ..PreviewState::default()
+                    })),
+                    Screen::Diff(Box::default()),
+                ] {
+                    let mut state = base.clone();
+                    state.focus = focus;
+                    state.screen = screen;
+                    states.push((name, state));
+                }
+            }
+        }
+        let mut loading = state_with_two_gists();
+        loading.screen = Screen::Gists(Box::default());
+        loading.loading = true;
+        states.push(("loading", loading));
+        // Three hunks, so one is left to move to after the first is staged. `n` on a single hunk
+        // stays lit: it scrolls back to it, which this unscrolled state cannot show.
+        let mut hunks = initial_state();
+        enter_hunk_diff(&mut hunks, "a\nsame\nb\nsame\nc\n", "x\nsame\ny\nsame\nz\n");
+        states.push(("hunks", hunks.clone()));
+        hunks.handle_key(KeyCode::Char('['));
+        states.push(("one staged", hunks.clone()));
+        hunks.handle_key(KeyCode::Char('['));
+        hunks.handle_key(KeyCode::Char('['));
+        states.push(("all staged", hunks));
+
+        let mut dimmed = 0;
+        for (name, state) in states {
+            let FooterBody::Hints { text, inert } = footer_vm(&state).body else {
+                panic!("{name}: hints expected");
+            };
+            let (layout, buffer) = paint(&state, 200, 24);
+            for item in text.split('·').map(str::trim) {
+                let is_inert = inert.iter().any(|key| key == hint_token(item));
+                let keys = hint_keys(item);
+                let acts = keys.iter().any(|(_, code, modifiers)| {
+                    let mut pressed = state.clone();
+                    let outcome = pressed.handle_key_with(*code, *modifiers);
+                    outcome != KeyOutcome::None || format!("{pressed:?}") != format!("{state:?}")
+                });
+                if keys.is_empty() {
+                    assert!(!is_inert, "{name}: {item:?} names no key");
+                    continue;
+                }
+                let at = format!("{name}, {:?} focused, {item:?}", state.focus);
+                assert_eq!(is_inert, !acts, "{at}");
+                let (x, y) = painted_at(&buffer, item);
+                assert_eq!(layout.resolve(x, y).is_none(), is_inert, "{at}");
+                let dim = state.settings.theme().dim;
+                assert_eq!(buffer[(x, y)].fg == dim, is_inert, "{at}");
+                dimmed += usize::from(is_inert);
+            }
+        }
+        assert!(dimmed > 0);
+    }
+
+    #[test]
+    fn an_open_palette_leaves_the_footer_behind_it_alone() {
+        for screen in [
+            Screen::List,
+            Screen::Pins(Box::default()),
+            Screen::Gists(Box::default()),
+            Screen::Preview(Box::default()),
+            Screen::Diff(Box::default()),
+        ] {
+            let mut state = state_with_selection();
+            state.focus = FocusPane::Local;
+            state.screen = screen;
+            let footer = |state: &AppState| {
+                let (_, buffer) = paint(state, 160, 40);
+                (0..160)
+                    .map(|x| buffer[(x, 39)].clone())
+                    .collect::<Vec<_>>()
+            };
+            let before = footer(&state);
+            state.handle_key_with(KeyCode::Char('p'), KeyModifiers::CONTROL);
+            assert!(state.palette().is_some());
+            assert_eq!(footer(&state), before);
         }
     }
 }

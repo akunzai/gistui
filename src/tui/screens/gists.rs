@@ -178,8 +178,8 @@ pub(crate) fn build_gists_vm(state: &AppState) -> GistsVm {
             .with_title("Filter (↑↓ move · Enter apply · Esc clear)")
             .with_clickable(&["Enter apply", "Esc clear"])
     } else {
-        let hints = crate::tui::keymap::footer_hints(&state.screen);
-        FooterVm::status_or_hints(state.status.as_deref(), hints)
+        let hints = crate::tui::keymap::footer_hints(state.screen_under_palette());
+        FooterVm::status_or_hints(state, hints)
     };
 
     let groups = state.visible_gist_groups();

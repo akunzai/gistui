@@ -39,17 +39,22 @@ pub struct DeferredEntry {
 }
 
 impl AppState {
+    /// The screen the user is on, looking through an open Palette: it is painted behind the
+    /// overlay and must not change because one opened.
+    pub(super) fn screen_under_palette(&self) -> &Screen {
+        match &self.screen {
+            Screen::Palette(p) => &p.origin_screen,
+            screen => screen,
+        }
+    }
+
     /// Finds the nearest screen (current, then Palette's origin if the overlay is open, then
     /// `nav_stack` from most to least recent) matching `tag` (issue #271). Replaces the
     /// hand-nested "walk return_screen" chains each payload accessor used to write for itself —
     /// a payload's return path no longer lives on its own struct, so there's nothing left to
     /// walk except the shared history.
     pub(super) fn find_screen(&self, tag: fn(&Screen) -> bool) -> Option<&Screen> {
-        let start = match &self.screen {
-            Screen::Palette(p) => &p.origin_screen,
-            s => s,
-        };
-        std::iter::once(start)
+        std::iter::once(self.screen_under_palette())
             .chain(self.nav_stack.0.iter().rev())
             .find(|s| tag(s))
     }
