@@ -11,8 +11,8 @@ use crate::tui::text::comment_lines_count;
 use crate::tui::view_model::ChromeVm;
 use crate::tui::TextInput;
 use crate::tui::{
-    AppState, DetailFocus, HelpTopic, HitTarget, KeyOutcome, MouseFrame, PaneHit, PaneTarget,
-    RowTarget,
+    AppState, CommentThread, Comments, DetailFocus, HelpTopic, HitTarget, KeyOutcome, MouseFrame,
+    PaneHit, PaneTarget, RowTarget,
 };
 
 /// Single-gist detail presentation (#250). Layout geometry still filled during paint.
@@ -34,9 +34,8 @@ pub(crate) struct GistDetailVm {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CommentsPaneVm {
-    Loading,
-    /// Not loaded yet — prompt to open the tab.
-    PromptLoad,
+    /// Nothing fetched: the fetch was cancelled, or is still running behind its overlay.
+    NotLoaded,
     Error {
         message: String,
     },
@@ -51,7 +50,6 @@ pub(crate) enum CommentsPaneVm {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CommentsAffordance {
-    LoadingMore,
     LoadOlder,
     StartOfThread,
 }
@@ -123,31 +121,6 @@ pub(crate) fn detail_guard(state: &AppState, code: KeyCode) -> bool {
         }
         _ => false,
     }
-}
-
-/// Stage the initial comments fetch, skipping work already represented by detail state.
-pub(crate) fn stage_fetch_comments(state: &mut AppState, gist_id: String) -> Option<String> {
-    if state
-        .detail()
-        .is_some_and(|d| d.comments.is_some() || d.comments_loading)
-    {
-        return None;
-    }
-    state.detail_mut().map(|d| d.comments_loading = true)?;
-    Some(gist_id)
-}
-
-/// Stage an older-comments fetch only when a prior page remains available.
-pub(crate) fn stage_load_older_comments(
-    state: &mut AppState,
-    gist_id: String,
-    page: u32,
-) -> Option<String> {
-    if page == 0 || !state.can_load_older_comments() {
-        return None;
-    }
-    state.detail_mut().map(|d| d.comments_loading_more = true)?;
-    Some(gist_id)
 }
 
 impl AppState {
@@ -253,19 +226,11 @@ impl AppState {
                 return self.preview_detail_file((c as u8 - b'1') as usize);
             }
             KeyCode::Tab => {
-                let Some(d) = self.detail_mut() else {
-                    return KeyOutcome::None;
-                };
-                d.focus = match d.focus {
-                    DetailFocus::Comments => DetailFocus::Files,
-                    DetailFocus::Files => DetailFocus::Comments,
-                };
-                let fetch =
-                    d.focus == DetailFocus::Comments && d.comments.is_none() && !d.comments_loading;
-                if fetch {
-                    if let Some(gist_id) = self.detail().and_then(|d| d.gist_id.clone()) {
-                        return KeyOutcome::FetchComments { gist_id };
-                    }
+                if self.detail().is_some_and(|d| d.focus == DetailFocus::Files) {
+                    return self.show_comments_tab();
+                }
+                if let Some(d) = self.detail_mut() {
+                    d.focus = DetailFocus::Files;
                 }
             }
             // X deletes the whole gist (y/n confirm). Reuses the shared Delete confirm path,
@@ -306,17 +271,7 @@ impl AppState {
                     }
                 }
             }
-            KeyCode::Char('m') if detail_guard(self, code) => {
-                if let Some(gist_id) = self.detail().and_then(|d| d.gist_id.clone()) {
-                    let page = self
-                        .detail()
-                        .map(|d| d.comments_loaded_oldest_page.saturating_sub(1))
-                        .unwrap_or(0);
-                    if page > 0 {
-                        return KeyOutcome::LoadOlderComments { gist_id, page };
-                    }
-                }
-            }
+            KeyCode::Char('m') if detail_guard(self, code) => return self.load_older_comments(),
             KeyCode::Char('?') => self.open_help(),
             _ => {}
         }
@@ -439,20 +394,36 @@ impl AppState {
             return Some(KeyOutcome::None);
         }
         if matches!(layout.resolve(col, row), Some(HitTarget::DetailCommentsTab)) {
-            let fetch = if let Some(d) = self.detail_mut() {
-                d.focus = DetailFocus::Comments;
-                d.comments.is_none() && !d.comments_loading
-            } else {
-                false
-            };
-            if fetch {
-                if let Some(gist_id) = self.detail().and_then(|d| d.gist_id.clone()) {
-                    return Some(KeyOutcome::FetchComments { gist_id });
-                }
-            }
-            return Some(KeyOutcome::None);
+            return Some(self.show_comments_tab());
         }
         None
+    }
+
+    /// Switch to the Comments tab, fetching unless a thread is loaded: coming back to the tab is
+    /// how a failed or cancelled fetch is retried.
+    fn show_comments_tab(&mut self) -> KeyOutcome {
+        let Some(d) = self.detail_mut() else {
+            return KeyOutcome::None;
+        };
+        d.focus = DetailFocus::Comments;
+        match (&d.gist_id, d.comments.thread()) {
+            (Some(gist_id), None) => KeyOutcome::FetchComments {
+                gist_id: gist_id.clone(),
+            },
+            _ => KeyOutcome::None,
+        }
+    }
+
+    /// Ask for the page before the oldest one loaded, if there is one.
+    fn load_older_comments(&self) -> KeyOutcome {
+        let detail = self.detail();
+        match detail.and_then(|d| d.gist_id.clone().zip(d.comments.thread())) {
+            Some((gist_id, thread)) if thread.oldest_page > 1 => KeyOutcome::LoadOlderComments {
+                gist_id,
+                page: thread.oldest_page - 1,
+            },
+            _ => KeyOutcome::None,
+        }
     }
 
     /// A click on the GistDetail "load older comments" affordance line.
@@ -472,15 +443,7 @@ impl AppState {
         if matches!(layout.resolve(col, row), Some(HitTarget::CommentsLoadOlder))
             && self.can_load_older_comments()
         {
-            if let Some(gist_id) = self.detail().and_then(|d| d.gist_id.clone()) {
-                let page = self
-                    .detail()
-                    .map(|d| d.comments_loaded_oldest_page.saturating_sub(1))
-                    .unwrap_or(0);
-                if page > 0 {
-                    return Some(KeyOutcome::LoadOlderComments { gist_id, page });
-                }
-            }
+            return Some(self.load_older_comments());
         }
         None
     }
@@ -497,22 +460,6 @@ impl AppState {
                 ..crate::tui::DetailState::default()
             },
         )));
-        self.reset_comment_pagination();
-    }
-
-    /// Reset comment-pagination state (called when (re)opening a gist detail or switching
-    /// the loaded gist), so a fresh Tab re-fetches from the newest page.
-    pub fn reset_comment_pagination(&mut self) {
-        let Some(d) = self.detail_mut() else {
-            return;
-        };
-        d.comments = None;
-        d.comments_loading = false;
-        d.comments_error = None;
-        d.comments_total = None;
-        d.comments_loaded_oldest_page = 0;
-        d.comments_loading_more = false;
-        d.comments_scroll_to_bottom = false;
     }
 
     /// Apply the initial newest-page load. Ignored if the user navigated to another gist
@@ -529,23 +476,22 @@ impl AppState {
         if d.gist_id.as_deref() != Some(gist_id) {
             return;
         }
-        d.comments_loading = false;
-        match result {
+        d.comments = match result {
             Ok(init) => {
-                d.comments_total = Some(init.total);
-                d.comments_loaded_oldest_page = init.oldest_page;
-                d.comments = Some(init.comments);
                 d.comments_scroll_to_bottom = true;
+                Comments::Loaded(CommentThread {
+                    comments: init.comments,
+                    total: init.total,
+                    oldest_page: init.oldest_page,
+                })
             }
-            Err(error) => {
-                d.comments_error = Some(error);
-            }
-        }
+            Err(error) => Comments::Failed(error),
+        };
     }
 
     /// Apply a "load older" page: prepend it (older comments sort first) and bump
-    /// `detail_scroll` by the prepended line count so the viewport stays put. Ignored on
-    /// stale gist.
+    /// `detail_scroll` by the prepended line count so the viewport stays put. A failure
+    /// is reported and leaves the thread as it was. Ignored on stale gist.
     pub fn apply_older_comments(
         &mut self,
         gist_id: &str,
@@ -557,36 +503,25 @@ impl AppState {
         if d.gist_id.as_deref() != Some(gist_id) {
             return;
         }
-        d.comments_loading_more = false;
+        let Comments::Loaded(thread) = &mut d.comments else {
+            return;
+        };
         match result {
-            Ok(mut older) => {
+            Ok(older) => {
                 let added = comment_lines_count(&older);
-                if let Some(existing) = d.comments.as_mut() {
-                    older.append(existing);
-                    *existing = older;
-                } else {
-                    d.comments = Some(older);
-                }
-                d.comments_loaded_oldest_page =
-                    d.comments_loaded_oldest_page.saturating_sub(1).max(1);
+                thread.comments.splice(0..0, older);
+                thread.oldest_page = thread.oldest_page.saturating_sub(1).max(1);
                 d.scroll = d.scroll.saturating_add(added);
             }
-            Err(error) => {
-                d.comments_error = Some(error);
-            }
+            Err(error) => self.set_status(format!("could not load older comments: {error}")),
         }
     }
 
-    /// Whether a "load older" action should be offered: comments are loaded, an older page
-    /// exists, and no load is already in flight.
+    /// Whether a "load older" action should be offered: a thread is loaded and older pages remain.
     pub fn can_load_older_comments(&self) -> bool {
-        let Some(d) = self.detail() else {
-            return false;
-        };
-        d.comments.is_some()
-            && d.comments_loaded_oldest_page > 1
-            && !d.comments_loading_more
-            && !d.comments_loading
+        self.detail()
+            .and_then(|d| d.comments.thread())
+            .is_some_and(|thread| thread.oldest_page > 1)
     }
 }
 
@@ -604,7 +539,7 @@ pub(crate) fn build_gist_detail_vm(state: &AppState) -> GistDetailVm {
             files_title: String::new(),
             file_cursor: 0,
             comments_count: 0,
-            comments: CommentsPaneVm::PromptLoad,
+            comments: CommentsPaneVm::NotLoaded,
             footer,
             description_input: state
                 .editing_description
@@ -621,7 +556,7 @@ pub(crate) fn build_gist_detail_vm(state: &AppState) -> GistDetailVm {
             files_title: String::new(),
             file_cursor: 0,
             comments_count: 0,
-            comments: CommentsPaneVm::PromptLoad,
+            comments: CommentsPaneVm::NotLoaded,
             footer,
             description_input: state
                 .editing_description
@@ -678,27 +613,24 @@ pub(crate) fn build_gist_detail_vm(state: &AppState) -> GistDetailVm {
 fn build_comments_pane_vm(state: &AppState) -> CommentsPaneVm {
     let now = crate::tui::render::unix_now() as i64;
     let detail = state.detail().cloned().unwrap_or_default();
-    match (
-        &detail.comments,
-        detail.comments_loading,
-        &detail.comments_error,
-    ) {
-        (None, true, _) => CommentsPaneVm::Loading,
-        (None, false, _) => CommentsPaneVm::PromptLoad,
-        (Some(_), _, Some(err)) => CommentsPaneVm::Error {
-            message: format!("comments error: {err}"),
+    match &detail.comments {
+        Comments::NotLoaded => CommentsPaneVm::NotLoaded,
+        Comments::Failed(error) => CommentsPaneVm::Error {
+            message: format!("Could not load comments: {error}"),
         },
-        (Some(comments), _, None) if comments.is_empty() => CommentsPaneVm::Empty,
-        (Some(comments), _, None) => {
-            let affordance = if detail.comments_loading_more {
-                CommentsAffordance::LoadingMore
-            } else if detail.comments_loaded_oldest_page > 1 {
+        // An empty newest page can still have older ones behind it, if comments were deleted
+        // while it was fetched.
+        Comments::Loaded(thread) if thread.comments.is_empty() && thread.oldest_page <= 1 => {
+            CommentsPaneVm::Empty
+        }
+        Comments::Loaded(thread) => {
+            let affordance = if thread.oldest_page > 1 {
                 CommentsAffordance::LoadOlder
             } else {
                 CommentsAffordance::StartOfThread
             };
             let mut lines = Vec::new();
-            for c in comments {
+            for c in &thread.comments {
                 let age = crate::domain::parse_rfc3339_to_unix(&c.created_at)
                     .map(|t| crate::domain::humanize_age(now - t as i64))
                     .unwrap_or_else(|| "?".into());
@@ -713,7 +645,7 @@ fn build_comments_pane_vm(state: &AppState) -> CommentsPaneVm {
                 lines.push(CommentLineVm::Blank);
             }
             CommentsPaneVm::Thread {
-                title: comments_title_text(state),
+                title: comments_title_text(thread),
                 affordance,
                 lines,
                 scroll: detail.scroll,
@@ -722,19 +654,14 @@ fn build_comments_pane_vm(state: &AppState) -> CommentsPaneVm {
     }
 }
 
-/// Mirror of render-side comments title (pure; used by the view model).
-fn comments_title_text(state: &AppState) -> String {
-    let detail = state.detail().cloned().unwrap_or_default();
-    match (&detail.comments, detail.comments_total) {
-        (Some(c), _) if detail.comments_error.is_some() => format!("Comments ({})", c.len()),
-        (Some(c), Some(total)) if !c.is_empty() => {
-            let loaded = c.len() as u32;
-            let first = total.saturating_sub(loaded) + 1;
-            format!("Comments ({first}–{total} / {total})")
-        }
-        (Some(c), None) if !c.is_empty() => format!("Comments (newest {})", c.len()),
-        _ => "Comments".to_string(),
+/// Which part of the thread is loaded: `Comments (3–32 / 32)`.
+fn comments_title_text(thread: &CommentThread) -> String {
+    if thread.comments.is_empty() {
+        return "Comments".into();
     }
+    let total = thread.total;
+    let first = total.saturating_sub(thread.comments.len() as u32) + 1;
+    format!("Comments ({first}–{total} / {total})")
 }
 
 pub(crate) fn render_gist_detail_vm(
@@ -927,18 +854,22 @@ fn render_gist_comments_vm(
     let inner_width = area.width.saturating_sub(2) as usize;
 
     match comments {
-        CommentsPaneVm::Loading => body.push(Line::from(Span::styled(
-            "Loading comments…",
+        CommentsPaneVm::NotLoaded => body.push(Line::from(Span::styled(
+            "Comments not loaded. Press Tab twice to load them.",
             Style::default().fg(theme.dim),
         ))),
-        CommentsPaneVm::PromptLoad => body.push(Line::from(Span::styled(
-            "Tab here to load comments",
-            Style::default().fg(theme.dim),
-        ))),
-        CommentsPaneVm::Error { message } => body.push(Line::from(Span::styled(
-            message.clone(),
-            Style::default().fg(theme.del_color),
-        ))),
+        CommentsPaneVm::Error { message } => {
+            for part in crate::tui::render::wrap_hanging(message, inner_width) {
+                body.push(Line::from(Span::styled(
+                    part,
+                    Style::default().fg(theme.del_color),
+                )));
+            }
+            body.push(Line::from(Span::styled(
+                "Press Tab twice to try again.",
+                Style::default().fg(theme.dim),
+            )));
+        }
         CommentsPaneVm::Empty => body.push(Line::from(Span::styled(
             "No comments",
             Style::default().fg(theme.dim),
@@ -952,7 +883,6 @@ fn render_gist_comments_vm(
             title = t.clone();
             scroll = *s;
             let label = match affordance {
-                CommentsAffordance::LoadingMore => "Loading…",
                 CommentsAffordance::LoadOlder => {
                     affordance_present = true;
                     "↑ Load 30 older comments"
@@ -1078,47 +1008,10 @@ pub(crate) fn on_comments_older_loaded(
 mod tests {
     use super::*;
     use crate::tui::test_support::{
-        detail_mut, set_pending, state_with_gists, state_with_two_gists,
+        detail_mut, loaded_comments, set_pending, state_with_gists, state_with_two_gists,
     };
     use crate::tui::*;
     use crossterm::event::KeyCode;
-
-    #[test]
-    fn stage_fetch_comments_skips_loaded_or_loading_and_marks_a_new_load() {
-        let mut state = state_with_gists();
-        detail_mut(&mut state).comments_loading = true;
-        assert!(stage_fetch_comments(&mut state, "g1".into()).is_none());
-
-        detail_mut(&mut state).comments_loading = false;
-        assert_eq!(
-            stage_fetch_comments(&mut state, "g1".into()).as_deref(),
-            Some("g1")
-        );
-        assert!(detail_ref(&state).comments_loading);
-
-        let detail = detail_mut(&mut state);
-        detail.comments_loading = false;
-        detail.comments = Some(vec![]);
-        assert!(stage_fetch_comments(&mut state, "g1".into()).is_none());
-    }
-
-    #[test]
-    fn stage_load_older_comments_skips_invalid_page_and_marks_valid_load() {
-        let mut state = state_with_gists();
-        let detail = detail_mut(&mut state);
-        detail.comments = Some(vec![]);
-        detail.comments_loaded_oldest_page = 2;
-
-        assert!(stage_load_older_comments(&mut state, "g1".into(), 0).is_none());
-        detail_mut(&mut state).comments_loaded_oldest_page = 1;
-        assert!(stage_load_older_comments(&mut state, "g1".into(), 1).is_none());
-        detail_mut(&mut state).comments_loaded_oldest_page = 2;
-        assert_eq!(
-            stage_load_older_comments(&mut state, "g1".into(), 1).as_deref(),
-            Some("g1")
-        );
-        assert!(detail_ref(&state).comments_loading_more);
-    }
 
     fn detail_ref(state: &AppState) -> &DetailState {
         state.detail().expect("expected Screen::GistDetail")
@@ -1164,7 +1057,7 @@ mod tests {
         let mut state = state_with_gists();
         state.screen = Screen::GistDetail(Box::default());
         detail_mut(&mut state).gist_id = Some("g1".into());
-        detail_mut(&mut state).comments = Some(Vec::new());
+        detail_mut(&mut state).comments = loaded_comments(vec![], 1);
         let outcome = state.handle_key(KeyCode::Tab);
         assert!(matches!(outcome, KeyOutcome::None));
         assert_eq!(detail_ref(&state).focus, DetailFocus::Comments);
@@ -1546,7 +1439,7 @@ mod tests {
         detail_mut(&mut state).gist_id = Some("g1".into());
         // Use Comments focus so detail_nav moves detail_scroll (not the file cursor).
         detail_mut(&mut state).focus = DetailFocus::Comments;
-        detail_mut(&mut state).comments = Some(Vec::new());
+        detail_mut(&mut state).comments = loaded_comments(vec![], 1);
         assert_eq!(detail_ref(&state).scroll, 0);
         state.handle_mouse(MouseInput::ScrollDown, &MouseFrame::default());
         assert_eq!(detail_ref(&state).scroll, 3);
@@ -1660,8 +1553,7 @@ mod tests {
         state.screen = Screen::GistDetail(Box::default());
         detail_mut(&mut state).gist_id = Some("g1".into());
         state.gist_catalog.owned = vec![GistFile::fixture("g1", "a.txt")];
-        detail_mut(&mut state).comments = Some(comments);
-        detail_mut(&mut state).comments_loaded_oldest_page = 1;
+        detail_mut(&mut state).comments = loaded_comments(comments, 1);
         let detail = build_gist_detail_vm(&state);
         match detail.comments {
             CommentsPaneVm::Thread { lines, .. } => {
@@ -1693,11 +1585,11 @@ mod tests {
                 oldest_page: 31,
             }),
         );
-        assert_eq!(detail_ref(&s).comments_total, Some(910));
-        assert_eq!(detail_ref(&s).comments_loaded_oldest_page, 31);
+        let thread = detail_ref(&s).comments.thread().unwrap();
+        assert_eq!((thread.total, thread.oldest_page), (910, 31));
+        assert_eq!(thread.comments.len(), 1);
         assert!(detail_ref(&s).comments_scroll_to_bottom);
         assert!(s.can_load_older_comments()); // page 31 > 1
-        assert_eq!(detail_ref(&s).comments.as_ref().unwrap().len(), 1);
     }
 
     #[test]
@@ -1713,7 +1605,7 @@ mod tests {
                 oldest_page: 1,
             }),
         );
-        assert!(detail_ref(&s).comments.is_none()); // stale response dropped
+        assert_eq!(detail_ref(&s).comments, Comments::NotLoaded); // stale response dropped
     }
 
     #[test]
@@ -1732,28 +1624,11 @@ mod tests {
         detail_mut(&mut s).scroll = 5;
         // One older comment = 1 header + 1 body + 1 blank = 3 lines prepended.
         s.apply_older_comments("g1", Ok(vec![sample_comment("older", "o")]));
-        assert_eq!(detail_ref(&s).comments_loaded_oldest_page, 1);
+        let thread = detail_ref(&s).comments.thread().unwrap();
+        assert_eq!(thread.oldest_page, 1);
         assert!(!s.can_load_older_comments()); // reached page 1
-        assert_eq!(detail_ref(&s).comments.as_ref().unwrap()[0].author, "older"); // prepended
+        assert_eq!(thread.comments[0].author, "older"); // prepended
         assert_eq!(detail_ref(&s).scroll, 5 + 3); // viewport held in place
-        assert!(!detail_ref(&s).comments_loading_more);
-    }
-
-    #[test]
-    fn can_load_older_false_while_loading_more() {
-        use crate::gh::InitialComments;
-        let mut s = crate::tui::initial_state();
-        detail_mut(&mut s).gist_id = Some("g1".into());
-        s.apply_initial_comments(
-            "g1",
-            Ok(InitialComments {
-                comments: vec![sample_comment("a", "x")],
-                total: 90,
-                oldest_page: 3,
-            }),
-        );
-        detail_mut(&mut s).comments_loading_more = true;
-        assert!(!s.can_load_older_comments());
     }
 
     #[test]
@@ -1831,7 +1706,6 @@ mod tests {
         let mut state = initial_state();
         state.screen = Screen::GistDetail(Box::new(DetailState {
             gist_id: Some("g1".into()),
-            comments_loading: true,
             ..Default::default()
         }));
 
@@ -1850,23 +1724,7 @@ mod tests {
         );
 
         let detail = state.detail().expect("expected Screen::GistDetail");
-        assert!(!detail.comments_loading);
-        assert_eq!(detail.comments_total, Some(1));
-    }
-
-    #[test]
-    fn on_comments_older_loaded_err_dispatches_to_detail() {
-        let mut state = initial_state();
-        state.screen = Screen::GistDetail(Box::new(DetailState {
-            gist_id: Some("g1".into()),
-            comments_loading_more: true,
-            ..Default::default()
-        }));
-
-        on_comments_older_loaded(&mut state, "g1".into(), Err("boom".into()));
-
-        let detail = state.detail().expect("expected Screen::GistDetail");
-        assert!(!detail.comments_loading_more);
+        assert_eq!(detail.comments.thread().map(|t| t.total), Some(1));
     }
 
     #[test]
@@ -1875,7 +1733,7 @@ mod tests {
         state.screen = Screen::GistDetail(Box::default());
         let d = build_gist_detail_vm(&state);
         assert!(d.missing);
-        assert!(matches!(d.comments, CommentsPaneVm::PromptLoad));
+        assert!(matches!(d.comments, CommentsPaneVm::NotLoaded));
     }
 
     #[test]
@@ -1914,17 +1772,18 @@ mod tests {
         assert_eq!(d.comments_count, 3);
         assert_eq!(d.file_cursor, 1);
         assert_eq!(d.focus, DetailFocus::Files);
-        assert!(matches!(d.comments, CommentsPaneVm::PromptLoad));
+        assert!(matches!(d.comments, CommentsPaneVm::NotLoaded));
 
         if let Some(d) = state.detail_mut() {
             d.focus = DetailFocus::Comments;
-            d.comments = Some(vec![GistComment {
-                author: "alice".into(),
-                body: "hello\nworld".into(),
-                created_at: "2020-01-01T00:00:00Z".into(),
-            }]);
-            d.comments_total = Some(1);
-            d.comments_loaded_oldest_page = 1;
+            d.comments = loaded_comments(
+                vec![GistComment {
+                    author: "alice".into(),
+                    body: "hello\nworld".into(),
+                    created_at: "2020-01-01T00:00:00Z".into(),
+                }],
+                1,
+            );
         }
         let d = build_gist_detail_vm(&state);
         match d.comments {
@@ -1949,7 +1808,7 @@ mod tests {
         }
 
         if let Some(d) = state.detail_mut() {
-            d.comments = Some(vec![]);
+            d.comments = loaded_comments(vec![], 1);
         }
         let d = build_gist_detail_vm(&state);
         assert!(matches!(d.comments, CommentsPaneVm::Empty));
@@ -1980,5 +1839,77 @@ mod tests {
             layout.resolve(col, row),
             Some(crate::tui::HitTarget::Key(KeyCode::Enter, _))
         ));
+    }
+
+    /// On the Comments tab of a gist whose first page is on its way.
+    fn awaiting_comments() -> AppState {
+        let mut state = state_with_gists();
+        state.open_gist_detail("g1".into());
+        let outcome = state.handle_key(KeyCode::Tab);
+        assert!(matches!(outcome, KeyOutcome::FetchComments { .. }));
+        state
+    }
+
+    fn painted(state: &AppState) -> String {
+        let (_, buffer) = crate::tui::test_support::paint(state, 80, 24);
+        buffer.content().iter().map(|cell| cell.symbol()).collect()
+    }
+
+    #[test]
+    fn a_failed_load_says_so_and_can_be_retried() {
+        let mut state = awaiting_comments();
+        state.apply_initial_comments("g1", Err("HTTP 502".into()));
+        let text = painted(&state);
+        assert!(text.contains("Could not load comments: HTTP 502"));
+        assert!(text.contains("Press Tab twice to try again."));
+
+        state.handle_key(KeyCode::Tab);
+        let outcome = state.handle_key(KeyCode::Tab);
+        assert!(matches!(outcome, KeyOutcome::FetchComments { .. }));
+        let page = crate::gh::InitialComments {
+            comments: vec![sample_comment("alice", "hello")],
+            total: 1,
+            oldest_page: 1,
+        };
+        state.apply_initial_comments("g1", Ok(page));
+        let text = painted(&state);
+        assert!(text.contains("hello") && !text.contains("Could not load"));
+    }
+
+    #[test]
+    fn a_failed_older_page_keeps_the_thread_and_can_be_retried() {
+        let mut state = awaiting_comments();
+        detail_mut(&mut state).comments = loaded_comments(vec![sample_comment("bob", "newer")], 2);
+        state.apply_older_comments("g1", Err("HTTP 502".into()));
+        let text = painted(&state);
+        assert!(text.contains("newer"));
+        assert!(text.contains("could not load older comments: HTTP 502"));
+
+        let outcome = state.handle_key(KeyCode::Char('m'));
+        assert!(matches!(
+            outcome,
+            KeyOutcome::LoadOlderComments { page: 1, .. }
+        ));
+        state.apply_older_comments("g1", Ok(vec![sample_comment("alice", "older")]));
+        let text = painted(&state);
+        assert!(text.contains("older") && text.contains("newer"));
+        assert!(!text.contains("could not load"));
+    }
+
+    #[test]
+    fn retrying_an_older_page_by_mouse_dismisses_the_old_error() {
+        let mut state = awaiting_comments();
+        detail_mut(&mut state).comments = loaded_comments(vec![sample_comment("bob", "newer")], 2);
+        state.apply_older_comments("g1", Err("HTTP 502".into()));
+        let outcome = crate::tui::test_support::click_painted(&mut state, "Load 30 older");
+        assert!(matches!(outcome, KeyOutcome::LoadOlderComments { .. }));
+        assert_eq!(state.status, None);
+    }
+
+    #[test]
+    fn an_empty_newest_page_still_offers_the_older_ones() {
+        let mut state = awaiting_comments();
+        detail_mut(&mut state).comments = loaded_comments(vec![], 2);
+        assert!(painted(&state).contains("Load 30 older comments"));
     }
 }
