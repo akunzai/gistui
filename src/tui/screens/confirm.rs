@@ -6,9 +6,7 @@ use crate::tui::gist_mutation::MutationRequest;
 use crate::tui::render::hints::register_hints;
 use crate::tui::render::{gist_info_line, unix_now};
 use crate::tui::screens::diff::DiffVm;
-use crate::tui::{
-    AppState, HelpTopic, HitTarget, KeyOutcome, MouseFrame, PendingAction, Screen, TextInput,
-};
+use crate::tui::{AppState, HitTarget, KeyOutcome, MouseFrame, PendingAction, Screen, TextInput};
 use crossterm::event::KeyCode;
 use ratatui::style::Color;
 use ratatui::Frame;
@@ -131,12 +129,6 @@ pub(crate) fn description_input_keys() -> Vec<ConfirmKeyVm> {
         ConfirmKeyVm::new("Enter", "next"),
         ConfirmKeyVm::new("Esc", "cancel"),
     ]
-}
-
-pub(crate) const HELP_TOPIC: HelpTopic = HelpTopic::List;
-
-pub(crate) fn help_topic() -> HelpTopic {
-    HELP_TOPIC
 }
 
 pub(crate) fn wheel_step() -> usize {
@@ -870,7 +862,10 @@ mod tests {
     #[test]
     fn every_pending_action_has_a_question_and_a_resolving_key() {
         let mut state = initial_state();
-        state.screen = Screen::Confirm(Box::default());
+        crate::tui::test_support::enter_hunk_diff(&mut state, "a\n", "b\n");
+        state.handle_key(KeyCode::Char('['));
+        state.handle_key(KeyCode::Char('s'));
+        let save_hunks = state.pending_action().cloned().expect("a staged save");
         let actions = [
             ("Download", PendingAction::Download),
             (
@@ -920,6 +915,11 @@ mod tests {
                     content: "old\n".into(),
                 },
             ),
+            ("SaveHunks", save_hunks),
+            (
+                "LeaveHunks",
+                PendingAction::LeaveHunks(crate::tui::hunk_sync::HunkExit::Pins),
+            ),
         ];
 
         for editing_description in [false, true] {
@@ -945,6 +945,21 @@ mod tests {
                     !keys.is_empty(),
                     "{name} (editing={editing_description}): no key resolves the modal"
                 );
+                // The description editor belongs to Create alone.
+                if editing_description && name != "Create" {
+                    continue;
+                }
+                for item in keys.iter().map(ConfirmKeyVm::painted) {
+                    for (_, code, modifiers) in crate::tui::render::hints::hint_keys(&item) {
+                        let mut pressed = state.clone();
+                        let outcome = pressed.handle_key_with(code, modifiers);
+                        assert!(
+                            outcome != KeyOutcome::None
+                                || format!("{pressed:?}") != format!("{state:?}"),
+                            "{name} (editing={editing_description}): {item:?} does nothing"
+                        );
+                    }
+                }
             }
         }
     }

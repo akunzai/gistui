@@ -5,7 +5,7 @@ use crate::tui::bg::LoopFlow;
 use crate::tui::gist_content::{ContentLookup, GistContentStore};
 use crate::tui::render::screen_frame::{render_screen_frame, FooterVm};
 use crate::tui::view_model::ChromeVm;
-use crate::tui::{AppState, HelpTopic, KeyOutcome, MouseFrame};
+use crate::tui::{AppState, KeyOutcome, MouseFrame};
 use crossterm::event::KeyCode;
 use ratatui::{
     text::{Line, Span, Text},
@@ -25,12 +25,6 @@ pub(crate) struct PreviewVm {
     pub hscroll: u16,
     pub syntax_highlight: bool,
     pub ext: Option<String>,
-}
-
-pub(crate) const HELP_TOPIC: HelpTopic = HelpTopic::List;
-
-pub(crate) fn help_topic() -> HelpTopic {
-    HELP_TOPIC
 }
 
 pub(crate) fn wheel_step() -> usize {

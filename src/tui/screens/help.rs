@@ -44,7 +44,6 @@ pub(crate) struct HelpIndexItemVm {
     pub title: String,
 }
 
-pub(crate) const HELP_TOPIC: HelpTopic = HelpTopic::List;
 const HELP_INDEX_TITLE: &str = "Help — pick a topic (1-9,g,0 / ↑↓ Enter · Esc back)";
 const HELP_INDEX_SHORTCUTS: &[(char, HelpTopic)] = &[
     ('1', HelpTopic::List),
@@ -71,10 +70,6 @@ fn help_topic_for_index_shortcut(key: char) -> Option<HelpTopic> {
     HELP_INDEX_SHORTCUTS
         .iter()
         .find_map(|&(mapped, topic)| (mapped == key).then_some(topic))
-}
-
-pub(crate) fn help_topic() -> HelpTopic {
-    HELP_TOPIC
 }
 
 /// `wheel_step`'s Help-screen case: the topic body scrolls (3 lines/tick) but the topic
@@ -326,7 +321,7 @@ Actions (on the selected local file + gist)
   n          create a new gist from the local file (type a description, then s/p)
   p          pin / unpin the local <-> gist pair
   P          view / manage all pinned mappings (sync status + s/u/d/x)
-  S          smart-sync the selected pinned pair (push/pull by modified time)
+  S          smart-sync the selected pinned pair (as s on the Pins screen)
   X          remove the selected file from its gist (y/n confirm)
   g          open the gist manager (edit description, delete gist)
   e          edit the local file in $EDITOR
@@ -355,7 +350,8 @@ Mouse (on by default; disable with mouse = false in config or --no-mouse)
              ←/→/Home/End move the text cursor · Del deletes ahead
   o          cycle sort: default / local path / gist filename
   Enter      diff the selected pair (then d pull / u push from the diff)
-  s          smart-sync (newer side wins; skips if already identical)
+  s          smart-sync: push or pull whichever side changed since the last sync;
+             if both did, open the diff (never synced: the newer side wins)
   u          force push  (upload local → gist)
   d          force pull  (download gist → local, diff + y/n confirm)
   x          unpin the selected pair

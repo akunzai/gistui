@@ -76,7 +76,7 @@ fn scroll_navigation(state: &mut AppState, action: NavAction) -> bool {
 pub(crate) fn lookup(screen: &Screen) -> ScreenLookup {
     match screen {
         Screen::List => ScreenLookup {
-            help_topic: list::help_topic(),
+            help_topic: HelpTopic::List,
             wheel_step: |_: &AppState| list::wheel_step(),
             guard: list::list_guard,
             build_vm: |state| ScreenVm::List(list::build_list_vm(state)),
@@ -91,7 +91,7 @@ pub(crate) fn lookup(screen: &Screen) -> ScreenLookup {
             click_select: AppState::click_select_list,
         },
         Screen::Pins(_) => ScreenLookup {
-            help_topic: pins::help_topic(),
+            help_topic: HelpTopic::Pins,
             wheel_step: |_: &AppState| pins::wheel_step(),
             guard: pins::pins_guard,
             build_vm: |state| ScreenVm::Pins(pins::build_pins_vm(state)),
@@ -100,7 +100,7 @@ pub(crate) fn lookup(screen: &Screen) -> ScreenLookup {
             click_select: AppState::click_select_pins,
         },
         Screen::Gists(_) => ScreenLookup {
-            help_topic: gists::help_topic(),
+            help_topic: HelpTopic::GistManager,
             wheel_step: |_: &AppState| gists::wheel_step(),
             guard: gists::gists_guard,
             build_vm: |state| ScreenVm::Gists(gists::build_gists_vm(state)),
@@ -109,7 +109,7 @@ pub(crate) fn lookup(screen: &Screen) -> ScreenLookup {
             click_select: AppState::click_select_gists,
         },
         Screen::GistDetail(_) => ScreenLookup {
-            help_topic: detail::help_topic(),
+            help_topic: HelpTopic::GistDetail,
             wheel_step: detail::wheel_step,
             guard: detail::detail_guard,
             build_vm: |state| ScreenVm::GistDetail(detail::build_gist_detail_vm(state)),
@@ -118,7 +118,7 @@ pub(crate) fn lookup(screen: &Screen) -> ScreenLookup {
             click_select: AppState::click_select_detail,
         },
         Screen::Revisions(_) => ScreenLookup {
-            help_topic: revisions::help_topic(),
+            help_topic: HelpTopic::Revisions,
             wheel_step: |_: &AppState| revisions::wheel_step(),
             guard: revisions::revisions_guard,
             build_vm: |state| ScreenVm::Revisions(revisions::build_revisions_vm(state)),
@@ -127,7 +127,7 @@ pub(crate) fn lookup(screen: &Screen) -> ScreenLookup {
             click_select: AppState::click_select_revisions,
         },
         Screen::Diff(_) => ScreenLookup {
-            help_topic: diff::help_topic(),
+            help_topic: HelpTopic::Diff,
             wheel_step: |_: &AppState| diff::wheel_step(),
             guard: diff::diff_guard,
             build_vm: |state| ScreenVm::Diff(diff::build_diff_vm(state)),
@@ -136,7 +136,7 @@ pub(crate) fn lookup(screen: &Screen) -> ScreenLookup {
             click_select: no_click,
         },
         Screen::Preview(_) => ScreenLookup {
-            help_topic: preview::help_topic(),
+            help_topic: HelpTopic::Preview,
             wheel_step: |_: &AppState| preview::wheel_step(),
             guard: ungated,
             build_vm: |state| ScreenVm::Preview(preview::build_preview_vm(state)),
@@ -145,7 +145,7 @@ pub(crate) fn lookup(screen: &Screen) -> ScreenLookup {
             click_select: no_click,
         },
         Screen::Help(_) => ScreenLookup {
-            help_topic: help::help_topic(),
+            help_topic: HelpTopic::List,
             wheel_step: |state| state.help().map(help::wheel_step).unwrap_or(1),
             guard: ungated,
             build_vm: |state| ScreenVm::Help(help::build_help_vm(state)),
@@ -154,7 +154,7 @@ pub(crate) fn lookup(screen: &Screen) -> ScreenLookup {
             click_select: AppState::click_select_help,
         },
         Screen::Config(_) => ScreenLookup {
-            help_topic: config::help_topic(),
+            help_topic: HelpTopic::Config,
             wheel_step: |_: &AppState| config::wheel_step(),
             guard: ungated,
             build_vm: |state| ScreenVm::Config(config::build_config_vm(state)),
@@ -163,7 +163,7 @@ pub(crate) fn lookup(screen: &Screen) -> ScreenLookup {
             click_select: AppState::click_select_config,
         },
         Screen::Confirm(_) => ScreenLookup {
-            help_topic: confirm::help_topic(),
+            help_topic: HelpTopic::List,
             wheel_step: |_: &AppState| confirm::wheel_step(),
             guard: ungated,
             build_vm: |state| ScreenVm::Confirm(confirm::build_confirm_vm(state)),
@@ -172,7 +172,7 @@ pub(crate) fn lookup(screen: &Screen) -> ScreenLookup {
             click_select: no_click,
         },
         Screen::Palette(_) => ScreenLookup {
-            help_topic: palette::help_topic(),
+            help_topic: HelpTopic::List,
             wheel_step: |_: &AppState| palette::wheel_step(),
             guard: ungated,
             build_vm: |state| ScreenVm::Palette(palette::build_palette_vm(state)),
@@ -217,37 +217,33 @@ mod tests {
     #[test]
     fn lookup_answers_for_every_variant() {
         let cases: &[(&str, Screen, HelpTopic)] = &[
-            ("List", Screen::List, list::HELP_TOPIC),
-            ("Pins", Screen::Pins(Box::default()), pins::HELP_TOPIC),
-            ("Gists", Screen::Gists(Box::default()), gists::HELP_TOPIC),
+            ("List", Screen::List, HelpTopic::List),
+            ("Pins", Screen::Pins(Box::default()), HelpTopic::Pins),
+            (
+                "Gists",
+                Screen::Gists(Box::default()),
+                HelpTopic::GistManager,
+            ),
             (
                 "GistDetail",
                 Screen::GistDetail(Box::default()),
-                detail::HELP_TOPIC,
+                HelpTopic::GistDetail,
             ),
             (
                 "Revisions",
                 Screen::Revisions(Box::default()),
-                revisions::HELP_TOPIC,
+                HelpTopic::Revisions,
             ),
-            ("Diff", Screen::Diff(Box::default()), diff::HELP_TOPIC),
+            ("Diff", Screen::Diff(Box::default()), HelpTopic::Diff),
             (
                 "Preview",
                 Screen::Preview(Box::default()),
-                preview::HELP_TOPIC,
+                HelpTopic::Preview,
             ),
-            ("Help", Screen::Help(Box::default()), help::HELP_TOPIC),
-            ("Config", Screen::Config(Box::default()), config::HELP_TOPIC),
-            (
-                "Confirm",
-                Screen::Confirm(Box::default()),
-                confirm::HELP_TOPIC,
-            ),
-            (
-                "Palette",
-                Screen::Palette(Box::default()),
-                palette::HELP_TOPIC,
-            ),
+            ("Help", Screen::Help(Box::default()), HelpTopic::List),
+            ("Config", Screen::Config(Box::default()), HelpTopic::Config),
+            ("Confirm", Screen::Confirm(Box::default()), HelpTopic::List),
+            ("Palette", Screen::Palette(Box::default()), HelpTopic::List),
         ];
         for (name, screen, topic) in cases {
             let ScreenLookup {

@@ -617,6 +617,7 @@ mod tests {
                 ("c", "Toggle full diff context", true),
                 ("w", "Toggle line wrap", true),
                 ("q", "Back", true),
+                ("?", "Help", true),
             ]
         );
     }
@@ -663,6 +664,7 @@ mod tests {
                 ("y", "Copy gist URL", true),
                 ("Y", "Copy file content", true),
                 ("q", "Back", true),
+                ("?", "Help", true),
             ]
         );
     }
@@ -678,6 +680,7 @@ mod tests {
                 ("Enter", "Toggle / increase value", true),
                 ("h/l", "Decrease / increase value", true),
                 ("Esc", "Close settings", true),
+                ("?", "Help", true),
             ]
         );
     }

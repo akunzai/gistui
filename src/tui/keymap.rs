@@ -314,6 +314,7 @@ const DIFF: &[Binding] = &[
     Binding::always("c", KeyCode::Char('c'), "Toggle full diff context", Nav),
     Binding::always("w", KeyCode::Char('w'), "Toggle line wrap", Nav),
     Binding::always("q", KeyCode::Char('q'), "Back", Nav),
+    Binding::always("?", KeyCode::Char('?'), "Help", Nav),
 ];
 
 const PREVIEW: &[Binding] = &[
@@ -322,12 +323,14 @@ const PREVIEW: &[Binding] = &[
     Binding::always("y", KeyCode::Char('y'), "Copy gist URL", Read),
     Binding::always("Y", KeyCode::Char('Y'), "Copy file content", Read),
     Binding::always("q", KeyCode::Char('q'), "Back", Nav),
+    Binding::always("?", KeyCode::Char('?'), "Help", Nav),
 ];
 
 const CONFIG: &[Binding] = &[
     Binding::always("Enter", KeyCode::Enter, "Toggle / increase value", Nav),
     Binding::always("h/l", KeyCode::Char('l'), "Decrease / increase value", Nav),
     Binding::always("Esc", KeyCode::Esc, "Close settings", Nav),
+    Binding::always("?", KeyCode::Char('?'), "Help", Nav),
 ];
 
 const HELP: &[Binding] = &[
@@ -478,8 +481,8 @@ mod docs_tests {
     use crate::tui::screens::help::help_topic_body;
     use crate::tui::HelpTopic;
 
-    /// The topic that documents each screen's keys. Not `screens::*::HELP_TOPIC`, which answers a
-    /// different question — where `?` jumps to from that screen.
+    /// The topic that documents each screen's keys. Help's own keys are on General,
+    /// so this is not `HelpTopic::for_screen`.
     fn topics() -> Vec<(&'static str, &'static [Binding], HelpTopic)> {
         vec![
             ("List", LIST, HelpTopic::List),

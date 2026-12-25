@@ -9,7 +9,7 @@ use crate::tui::render::screen_frame::{render_screen_frame, FooterVm};
 use crate::tui::render::text_fit::PaneTitleVm;
 use crate::tui::sync::SyncIntent;
 use crate::tui::view_model::ChromeVm;
-use crate::tui::{AppState, HelpTopic, KeyOutcome, MouseFrame, PaneTarget, RowTarget};
+use crate::tui::{AppState, KeyOutcome, MouseFrame, PaneTarget, RowTarget};
 use crossterm::event::KeyCode;
 use ratatui::Frame;
 
@@ -19,7 +19,6 @@ pub(crate) struct PinsVm {
     pub footer: FooterVm,
 }
 
-pub(crate) const HELP_TOPIC: HelpTopic = HelpTopic::Pins;
 const PINS_STATUS_LEGEND: &str =
     "✓ synced · ↑ local changed · ↓ gist changed · ↕ both changed · ✕ missing · ? unknown";
 
@@ -35,10 +34,6 @@ pub(crate) fn unpin_at(state: &mut AppState, index: usize) {
             pins.cursor.clamp_len(len);
         }
     }
-}
-
-pub(crate) fn help_topic() -> HelpTopic {
-    HELP_TOPIC
 }
 
 pub(crate) fn wheel_step() -> usize {
@@ -156,7 +151,6 @@ impl AppState {
                     pins.cursor.reset();
                 }
             }
-            KeyCode::Char('?') => self.open_help(),
             _ => {}
         }
         KeyOutcome::None

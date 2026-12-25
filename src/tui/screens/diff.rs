@@ -4,7 +4,7 @@
 use crate::tui::bg::LoopFlow;
 use crate::tui::render::screen_frame::{render_screen_frame, FooterVm};
 use crate::tui::view_model::ChromeVm;
-use crate::tui::{AppState, ConfigField, HelpTopic, KeyOutcome, PendingAction};
+use crate::tui::{AppState, ConfigField, KeyOutcome, PendingAction};
 use crossterm::event::KeyCode;
 use ratatui::Frame;
 
@@ -30,12 +30,6 @@ pub(crate) struct SideBySideVm {
     pub selected: usize,
     pub local_title: String,
     pub gist_title: String,
-}
-
-pub(crate) const HELP_TOPIC: HelpTopic = HelpTopic::Diff;
-
-pub(crate) fn help_topic() -> HelpTopic {
-    HELP_TOPIC
 }
 
 pub(crate) fn wheel_step() -> usize {

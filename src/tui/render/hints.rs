@@ -75,7 +75,7 @@ fn register_item(layout: &mut MouseFrame, row: &PaintedRow, start: usize, item: 
 /// The keys a hint item names, with the byte range of `item` that presses each. A single key
 /// owns its label too; alternatives (`n/N hunks`) own just their letter, since the label belongs
 /// to both. `Esc/q` is one action. Arrows and prose (`Hunk 1/3`) name no pressable key.
-pub(super) fn hint_keys(item: &str) -> Vec<(Range<usize>, KeyCode, KeyModifiers)> {
+pub(crate) fn hint_keys(item: &str) -> Vec<(Range<usize>, KeyCode, KeyModifiers)> {
     let token = hint_token(item);
     let whole = |code, modifiers| vec![(0..item.len(), code, modifiers)];
     match token {

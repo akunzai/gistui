@@ -4,9 +4,7 @@
 use crate::tui::palette::{CrossAction, PaletteExec, PaletteMode};
 use crate::tui::screens::{lookup, ScreenVm};
 use crate::tui::view_model::ChromeVm;
-use crate::tui::{
-    AppState, ConfigField, HelpTopic, HitTarget, KeyOutcome, MouseFrame, RowTarget, Screen,
-};
+use crate::tui::{AppState, ConfigField, HitTarget, KeyOutcome, MouseFrame, RowTarget, Screen};
 use crate::tui::{EditResult, TextInput};
 use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::{
@@ -55,12 +53,6 @@ pub(crate) fn build_background_screen_vm(state: &AppState, origin: &Screen) -> O
         Screen::Confirm(_) | Screen::Palette(_) => None,
         other => Some((lookup(other).build_vm)(state)),
     }
-}
-
-pub(crate) const HELP_TOPIC: HelpTopic = HelpTopic::List;
-
-pub(crate) fn help_topic() -> HelpTopic {
-    HELP_TOPIC
 }
 
 pub(crate) fn wheel_step() -> usize {

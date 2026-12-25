@@ -9,7 +9,7 @@ use crate::tui::render::screen_frame::{render_screen_frame, FooterVm};
 use crate::tui::render::text_fit::PaneTitleVm;
 use crate::tui::render::{MARK_FORK, MARK_STARRED};
 use crate::tui::view_model::ChromeVm;
-use crate::tui::{AppState, HelpTopic, KeyOutcome, MouseFrame, PaneTarget, RowTarget};
+use crate::tui::{AppState, KeyOutcome, MouseFrame, PaneTarget, RowTarget};
 use crossterm::event::KeyCode;
 use ratatui::Frame;
 
@@ -18,12 +18,6 @@ use ratatui::Frame;
 pub(crate) struct GistsVm {
     pub pane: ListPaneVm,
     pub footer: FooterVm,
-}
-
-pub(crate) const HELP_TOPIC: HelpTopic = HelpTopic::GistManager;
-
-pub(crate) fn help_topic() -> HelpTopic {
-    HELP_TOPIC
 }
 
 pub(crate) fn wheel_step() -> usize {
@@ -103,15 +97,15 @@ impl AppState {
                 return KeyOutcome::CopyGistUrl { gist_id };
             }
             KeyCode::Char('H') if gists_guard(self, code) => {
-                if self.open_revisions() {
-                    if let Some(gist_id) = self.revision().and_then(|r| r.gist_id.clone()) {
-                        return KeyOutcome::Revision(
-                            crate::tui::gist_revision::RevisionRequest::FetchHistory { gist_id },
-                        );
-                    }
+                if !self.open_revisions() {
+                    return KeyOutcome::None;
+                }
+                if let Some(gist_id) = self.revision().and_then(|r| r.gist_id.clone()) {
+                    return KeyOutcome::Revision(
+                        crate::tui::gist_revision::RevisionRequest::FetchHistory { gist_id },
+                    );
                 }
             }
-            KeyCode::Char('?') => self.open_help(),
             _ => {}
         }
         KeyOutcome::None

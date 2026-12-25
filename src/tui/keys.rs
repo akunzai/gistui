@@ -85,6 +85,18 @@ impl AppState {
             self.open_palette_command();
             return KeyOutcome::None;
         }
+        // Global, so no screen can forget it (#628). A confirm keeps to the keys it lists, and
+        // text inputs and the palette's query take `?` as a character.
+        if code == KeyCode::Char('?')
+            && !self.screen.is_help()
+            && !self.screen.is_palette()
+            && !self.palette_blocked()
+        {
+            self.quit_armed = false;
+            self.status = None; // one-shot, as for any other key
+            self.open_help();
+            return KeyOutcome::None;
+        }
         // Global theme toggle: skip while any inline text input is active so `T` can still
         // be typed into filters and description editors.
         if code == KeyCode::Char('T')
@@ -574,6 +586,69 @@ mod tests {
     use crossterm::event::KeyCode;
 
     use std::path::PathBuf;
+
+    #[test]
+    fn question_mark_and_the_top_bar_open_the_screens_own_topic() {
+        for (screen, topic) in [
+            (Screen::List, HelpTopic::List),
+            (Screen::Pins(Box::default()), HelpTopic::Pins),
+            (Screen::Gists(Box::default()), HelpTopic::GistManager),
+            (Screen::GistDetail(Box::default()), HelpTopic::GistDetail),
+            (Screen::Revisions(Box::default()), HelpTopic::Revisions),
+            (Screen::Diff(Box::default()), HelpTopic::Diff),
+            (Screen::Preview(Box::default()), HelpTopic::Preview),
+            (Screen::Config(Box::default()), HelpTopic::Config),
+        ] {
+            let mut by_key = initial_state();
+            by_key.screen = screen.clone();
+            let mut by_click = by_key.clone();
+            by_key.handle_key(KeyCode::Char('?'));
+            click_painted(&mut by_click, "(?)Help");
+            for state in [by_key, by_click] {
+                assert_eq!(state.help().map(|h| h.topic), Some(topic), "{screen:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn question_mark_is_text_while_typing_and_inert_in_a_confirm() {
+        let mut state = initial_state();
+        state.handle_key(KeyCode::Char('/'));
+        state.handle_key(KeyCode::Char('?'));
+        assert!(!state.screen.is_help() && state.is_any_filtering());
+
+        let mut state = initial_state();
+        state.open_palette_command();
+        state.handle_key(KeyCode::Char('?'));
+        assert!(state.screen.is_palette());
+
+        let mut state = initial_state();
+        crate::tui::test_support::set_pending(&mut state, PendingAction::Download);
+        state.handle_key(KeyCode::Char('?'));
+        assert!(state.screen.is_confirm());
+    }
+
+    #[test]
+    fn question_mark_takes_the_quit_prompt_down() {
+        let mut state = initial_state();
+        state.handle_key(KeyCode::Char('q'));
+        assert!(state.status.is_some());
+        state.handle_key(KeyCode::Char('?'));
+        state.handle_key(KeyCode::Esc);
+        assert_eq!((state.quit_armed, state.status), (false, None));
+    }
+
+    #[test]
+    fn a_filter_left_open_on_the_list_does_not_block_global_keys_elsewhere() {
+        for tab in ["(P)ins", "(C)onfig"] {
+            let mut state = initial_state();
+            state.handle_key(KeyCode::Char('/'));
+            click_painted(&mut state, tab);
+            assert!(!state.palette_blocked(), "{tab}");
+            state.handle_key(KeyCode::Char('?'));
+            assert!(state.screen.is_help(), "{tab}");
+        }
+    }
 
     #[test]
     fn q_in_list_quits_on_second_press() {
