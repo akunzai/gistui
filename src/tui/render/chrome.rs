@@ -177,11 +177,22 @@ pub(crate) fn category_color(category: Category, theme: &Theme) -> Color {
     }
 }
 
+/// The key token a footer item leads with: `d` in `d download`.
+pub(crate) fn hint_token(item: &str) -> &str {
+    item.split_whitespace().next().unwrap_or("")
+}
+
 /// Style a footer command string: the leading key token of each `·`-separated item is accented by
 /// its action category, looked up in `bindings` (see [`category_color`]); the descriptive label
 /// keeps the terminal's default brightness so it stays legible, and only the separators are
-/// dimmed. Every input character is preserved verbatim so `wrap_line_count` sizing stays exact.
-pub(crate) fn hint_line(text: &str, bindings: &[Binding], theme: &Theme) -> Line<'static> {
+/// dimmed. An item whose key is in `inert` is dimmed whole, as a disabled palette row is. Every
+/// input character is preserved verbatim so `wrap_line_count` sizing stays exact.
+pub(crate) fn hint_line(
+    text: &str,
+    bindings: &[Binding],
+    inert: &[String],
+    theme: &Theme,
+) -> Line<'static> {
     let dim = Style::default().fg(theme.dim);
     let mut spans: Vec<Span<'static>> = Vec::new();
     for (i, seg) in text.split('·').enumerate() {
@@ -194,6 +205,10 @@ pub(crate) fn hint_line(text: &str, bindings: &[Binding], theme: &Theme) -> Line
             spans.push(Span::styled(indent.to_string(), dim));
         }
         if rest.is_empty() {
+            continue;
+        }
+        if inert.iter().any(|key| key == hint_token(rest)) {
+            spans.push(Span::styled(rest.to_string(), dim));
             continue;
         }
         match rest.find(char::is_whitespace) {
@@ -646,6 +661,7 @@ mod tests {
         let line = hint_line(
             "Tab panes  ·  d download  ·  P pins  ·  Esc/q back",
             bindings,
+            &[],
             &Theme::DARK,
         );
         let key_fg = |k: &str| {
@@ -686,6 +702,7 @@ mod tests {
         let line = hint_line(
             crate::tui::MINIMAL_HINT,
             keymap::for_screen(&Screen::GistDetail(Box::default())),
+            &[],
             &Theme::DARK,
         );
         let key_fg = |k: &str| {
@@ -704,11 +721,16 @@ mod tests {
     fn hint_line_preserves_every_character() {
         // Sizing relies on wrap_line_count over the raw text, so styling must not add/drop chars.
         let text = "↑↓ move  ·  Enter diff · q back";
-        let joined: String = hint_line(text, keymap::for_screen(&Screen::List), &Theme::DARK)
-            .spans
-            .iter()
-            .map(|s| s.content.as_ref())
-            .collect();
+        let joined: String = hint_line(
+            text,
+            keymap::for_screen(&Screen::List),
+            &["Enter".into()],
+            &Theme::DARK,
+        )
+        .spans
+        .iter()
+        .map(|s| s.content.as_ref())
+        .collect();
         assert_eq!(joined, text);
     }
 

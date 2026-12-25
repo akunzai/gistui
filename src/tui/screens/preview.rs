@@ -119,7 +119,7 @@ pub(crate) fn build_preview_vm(state: &AppState) -> PreviewVm {
     } else {
         "↑↓←→ PgUp/Dn scroll  ·  w wrap [off]  ·  y/Y copy url/content  ·  R refresh  ·  Esc/q back"
     };
-    let footer = FooterVm::status_or_hints(state.status.as_deref(), hints);
+    let footer = FooterVm::status_or_hints(state, hints);
     let ext = p
         .gist_file
         .as_ref()

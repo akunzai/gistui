@@ -106,7 +106,7 @@ label, and gist-fetch payload without executing the worker closure (issue #422).
 Three renderings derive from it — do not hand-write any of them again:
 
 - **Palette rows** — `build_palette_items` walks the table and calls the screen's guard. There are no per-screen `*_palette_items` builders any more.
-- **Footer hints** — `keymap::footer_hints`, ordered by `FooterHint::rank`. Only the three screens with a `footer` column get one; the rest paint `MINIMAL_HINT`, and `footer_hints` returns `""` for them.
+- **Footer hints** — `keymap::footer_hints`, ordered by `FooterHint::rank`. Only the three screens with a `footer` column get one; the rest paint `MINIMAL_HINT`, and `footer_hints` returns `""` for them. `keymap::hint_is_live` asks the screen's guard which hints to dim, on Diff and Preview too; a guarded key that answers with a status instead of doing nothing is marked `.explained()` in the table and stays lit.
 - **Action colour** — `Category` → `category_color`. Paint never infers a category from wording.
 
 Two columns exist because the two surfaces genuinely disagree, not by oversight: `FooterHint::rank` is separate because footer order leads with navigation while palette order leads with actions, and `FooterHint::key` is separate because the footer names every key that leaves a screen (`Esc/q`) where the palette names the one it executes (`q`).

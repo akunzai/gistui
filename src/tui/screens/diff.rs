@@ -446,7 +446,7 @@ pub(crate) fn build_diff_vm(state: &AppState) -> DiffVm {
         .and_then(|pair| pair.local.file_name())
         .and_then(|n| n.to_str())
         .and_then(crate::tui::render::labels::file_ext);
-    let footer = FooterVm::status_or_hints(state.status.as_deref(), diff_footer(state));
+    let footer = FooterVm::status_or_hints(state, diff_footer(state));
     DiffVm {
         title: diff_title(state),
         body,

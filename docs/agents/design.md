@@ -122,8 +122,11 @@ line: the question and its consequence come first, then a blank row, then the ke
 - Keys that do not all fit one row are packed onto further rows, never word-wrapped: a key
   separated from its own verb is worse than a taller modal.
 - A hint naming a key to press is also a click target, in a confirm and in a footer alike, and
-  highlights under the pointer. Arrows are not: the wheel does that. One click acts, destructive or not: the confirm is the safeguard. A click
-  outside the modal does nothing.
+  highlights under the pointer. Arrows are not: the wheel does that. One click acts,
+  destructive or not: the confirm is the safeguard. A click outside the modal does nothing.
+- A footer hint whose key would do nothing right now is dimmed and not a target. It keeps its
+  place, so the row does not shift as the selection moves. A key that answers with the reason
+  instead stays lit.
 - Every confirm is the same width, so the two steps of one action do not resize between
   keystrokes.
 

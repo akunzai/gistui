@@ -369,6 +369,8 @@ impl AppState {
                         &gist.file.filename,
                         local_path.as_deref(),
                     );
+                } else {
+                    self.status = Some("select a gist file to diff".into());
                 }
             }
             // Not gated through `list_guard`: `pin_toggle_intent` / `upload_intent` /
@@ -726,7 +728,7 @@ pub(crate) fn build_list_vm(state: &AppState) -> ListVm {
         .with_clickable(&["Tab next pane", "Enter apply", "Esc clear"])
     } else {
         let hints = crate::tui::keymap::footer_hints(&Screen::List);
-        let footer = FooterVm::status_or_hints(state.status.as_deref(), hints);
+        let footer = FooterVm::status_or_hints(state, hints);
         if state.quit_armed {
             // The armed-quit status stands where the hint was, so it carries the second press.
             footer.with_clickable(&["q or Esc again to quit"])

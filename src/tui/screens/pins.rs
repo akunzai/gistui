@@ -269,8 +269,8 @@ pub(crate) fn build_pins_vm(state: &AppState) -> PinsVm {
             .with_title("Filter (↑↓ move · Enter apply · Esc clear)")
             .with_clickable(&["Enter apply", "Esc clear"])
     } else {
-        let hints = crate::tui::keymap::footer_hints(&state.screen);
-        FooterVm::status_or_hints(state.status.as_deref(), hints).with_title(PINS_STATUS_LEGEND)
+        let hints = crate::tui::keymap::footer_hints(state.screen_under_palette());
+        FooterVm::status_or_hints(state, hints).with_title(PINS_STATUS_LEGEND)
     };
 
     let visible = state.visible_pin_indices();

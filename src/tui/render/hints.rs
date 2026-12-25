@@ -4,7 +4,7 @@
 //! hint that was wrapped, clipped or dropped is simply not clickable; it can never be registered
 //! over some other text.
 
-use super::fit_hints;
+use super::{fit_hints, hint_token};
 use crate::tui::screens::confirm::ConfirmKeyVm;
 use crate::tui::{HitTarget, MouseFrame};
 use crossterm::event::{KeyCode, KeyModifiers};
@@ -12,11 +12,13 @@ use ratatui::{buffer::Buffer, layout::Rect, Frame};
 use std::ops::Range;
 
 /// Register a one-row `·`-separated footer, trimmed to `area` the way `FooterVm::paint` trims it.
+/// Items whose key is in `inert` would do nothing, so they are not click targets either.
 pub(crate) fn register_footer_hints(
     frame: &mut Frame,
     layout: &mut MouseFrame,
     area: Rect,
     text: &str,
+    inert: &[String],
 ) {
     let text = fit_hints(text, area.width.saturating_sub(2) as usize);
     let Some((row, start)) = find_painted(frame.buffer_mut(), area, &text) else {
@@ -25,7 +27,9 @@ pub(crate) fn register_footer_hints(
     let mut at = start;
     for item in text.split('·') {
         let lead = item.len() - item.trim_start().len();
-        register_item(layout, &row, at + lead, item.trim());
+        if !inert.iter().any(|key| key == hint_token(item)) {
+            register_item(layout, &row, at + lead, item.trim());
+        }
         at += item.len() + '·'.len_utf8();
     }
 }
@@ -71,8 +75,8 @@ fn register_item(layout: &mut MouseFrame, row: &PaintedRow, start: usize, item: 
 /// The keys a hint item names, with the byte range of `item` that presses each. A single key
 /// owns its label too; alternatives (`n/N hunks`) own just their letter, since the label belongs
 /// to both. `Esc/q` is one action. Arrows and prose (`Hunk 1/3`) name no pressable key.
-fn hint_keys(item: &str) -> Vec<(Range<usize>, KeyCode, KeyModifiers)> {
-    let token = item.split_whitespace().next().unwrap_or("");
+pub(super) fn hint_keys(item: &str) -> Vec<(Range<usize>, KeyCode, KeyModifiers)> {
+    let token = hint_token(item);
     let whole = |code, modifiers| vec![(0..item.len(), code, modifiers)];
     match token {
         "Enter" => return whole(KeyCode::Enter, KeyModifiers::NONE),

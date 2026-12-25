@@ -10,7 +10,7 @@
 //! sectioned explanation, and flattening it into a generated key list would cost more than the
 //! consistency it buys. Tests check them against this table instead.
 
-use super::Screen;
+use super::{AppState, Screen};
 use crossterm::event::KeyCode;
 
 /// What a key risks, which is what its accent colour tells the reader — the fact `action_color`
@@ -65,6 +65,9 @@ pub(crate) struct Binding {
     /// Whether the screen's `*_guard` decides this key's availability. `false` means the palette
     /// row is always enabled.
     pub guarded: bool,
+    /// Pressed while its guard says no, the key answers with a status saying why. Its footer
+    /// hint then stays lit: pressing it is how the user finds out.
+    pub explains: bool,
 }
 
 impl Binding {
@@ -82,6 +85,7 @@ impl Binding {
             category,
             footer: None,
             guarded: true,
+            explains: false,
         }
     }
 
@@ -105,6 +109,12 @@ impl Binding {
             code: None,
             ..Self::always(key_hint, KeyCode::Null, label, Category::Nav)
         }
+    }
+
+    /// Mark a guarded key that says why when it is unavailable, instead of doing nothing.
+    const fn explained(mut self) -> Self {
+        self.explains = true;
+        self
     }
 
     /// Put this binding on the footer at `rank`, worded `"{key} {text}"`.
@@ -169,19 +179,42 @@ pub(crate) fn category_for_footer_key(bindings: &[Binding], key: &str) -> Catego
         .unwrap_or(Category::Nav)
 }
 
+/// Whether pressing the key a footer item leads with would do anything right now, if only say
+/// why not. An item naming no guarded binding (`Esc/q`, `Hunk 1/3`) always counts as live.
+pub(crate) fn hint_is_live(state: &AppState, token: &str) -> bool {
+    let screen = state.screen_under_palette();
+    // `n/N` is two bindings under one guard; the first answers for both.
+    let first = token.split_once('/').map_or(token, |(first, _)| first);
+    for_screen(screen)
+        .iter()
+        .filter(|binding| binding.guarded && !binding.explains)
+        .find(|binding| binding.key_hint == token || binding.key_hint == first)
+        .and_then(|binding| binding.code)
+        .is_none_or(|code| (super::screens::lookup(screen).guard)(state, code))
+}
+
 use Category::{Destructive, Nav, Read, Write};
 
 const LIST: &[Binding] = &[
-    Binding::action("Enter", KeyCode::Enter, "Diff local ↔ gist", Read).footer(2, "Enter", "diff"),
+    Binding::action("Enter", KeyCode::Enter, "Diff local ↔ gist", Read)
+        .explained()
+        .footer(2, "Enter", "diff"),
     Binding::action("Space", KeyCode::Char(' '), "Preview gist content", Read),
     Binding::action("d", KeyCode::Char('d'), "Download gist → cwd", Write)
         .footer(3, "d", "download"),
-    Binding::action("u", KeyCode::Char('u'), "Upload local → gist", Write).footer(4, "u", "upload"),
+    Binding::action("u", KeyCode::Char('u'), "Upload local → gist", Write)
+        .explained()
+        .footer(4, "u", "upload"),
     Binding::action("n", KeyCode::Char('n'), "Create gist from local", Write)
+        .explained()
         .footer(5, "n", "new gist"),
-    Binding::action("p", KeyCode::Char('p'), "Pin / unpin pair", Write).footer(6, "p", "pin"),
+    Binding::action("p", KeyCode::Char('p'), "Pin / unpin pair", Write)
+        .explained()
+        .footer(6, "p", "pin"),
     Binding::always("P", KeyCode::Char('P'), "Open Pins view", Nav).footer(7, "P", "pins"),
-    Binding::action("g", KeyCode::Char('g'), "Open Gist manager", Nav).footer(8, "g", "gists"),
+    Binding::action("g", KeyCode::Char('g'), "Open Gist manager", Nav)
+        .explained()
+        .footer(8, "g", "gists"),
     Binding::action("S", KeyCode::Char('S'), "Smart-sync pinned pair", Write),
     Binding::action(
         "X",
@@ -210,7 +243,9 @@ const GISTS: &[Binding] = &[
     Binding::action("o", KeyCode::Char('o'), "Open in browser", Read).footer(3, "o", "browser"),
     Binding::action("y", KeyCode::Char('y'), "Copy gist URL", Read).footer(4, "y", "copy URL"),
     Binding::action("H", KeyCode::Char('H'), "Revision history", Read).footer(5, "H", "revisions"),
-    Binding::action("*", KeyCode::Char('*'), "Star / unstar gist", Write).footer(2, "*", "star"),
+    Binding::action("*", KeyCode::Char('*'), "Star / unstar gist", Write)
+        .explained()
+        .footer(2, "*", "star"),
     Binding::always("/", KeyCode::Char('/'), "Filter gists", Nav).footer(9, "/", "filter"),
     Binding::always("s", KeyCode::Char('s'), "Cycle sort", Nav).footer(6, "s", "sort"),
     Binding::always("v", KeyCode::Char('v'), "Cycle visibility", Nav).footer(7, "v", "visibility"),
