@@ -525,7 +525,7 @@ impl AppState {
         self.description_input.clear();
         let target = self.selected_gist().map(|g| g.file.gist_id);
         // Clean payload (default filters) so the target is always visible.
-        self.screen = Screen::Gists(Box::default());
+        self.enter_top_level(Screen::Gists(Box::default()));
         let groups = self.visible_gist_groups();
         if let Some(gm) = self.gist_manager_mut() {
             let idx = target
@@ -541,10 +541,7 @@ impl AppState {
         if self.gate_hunk_exit(super::hunk_sync::HunkExit::Pins) {
             return;
         }
-        self.screen = Screen::Pins(Box::new(PinsState {
-            cursor: ListCursor::default(),
-            ..PinsState::default()
-        }));
+        self.enter_top_level(Screen::Pins(Box::default()));
     }
 
     pub(crate) fn star_toggle_intent(&mut self) -> KeyOutcome {

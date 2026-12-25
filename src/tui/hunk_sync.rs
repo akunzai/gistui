@@ -103,9 +103,7 @@ impl AppState {
         if self.screen.is_palette() {
             self.close_palette();
         }
-        while !self.screen.is_diff() && !self.nav_stack.is_empty() {
-            self.leave();
-        }
+        self.leave_to(super::Screen::is_diff);
         if self.screen.is_diff() {
             self.enter_confirm_from_diff(PendingAction::LeaveHunks(exit));
         }
