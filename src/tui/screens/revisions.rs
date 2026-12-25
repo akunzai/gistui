@@ -7,25 +7,21 @@ use crate::tui::keys::{apply_list_cursor_nav, NavAction};
 use crate::tui::render::list_pane::{
     render_list_pane, ListPaneEmpty, ListPaneVm, RowEmphasis, RowVm,
 };
+use crate::tui::render::screen_frame::{render_screen_frame, FooterVm};
 use crate::tui::render::text_fit::PaneTitleVm;
 use crate::tui::text::hscroll_max_for_text;
 use crate::tui::view_model::ChromeVm;
 use crate::tui::{
-    AppState, HelpTopic, HitTarget, KeyOutcome, ListCursor, MouseFrame, PaneTarget, RowTarget,
-    Screen,
+    AppState, HelpTopic, KeyOutcome, ListCursor, MouseFrame, PaneTarget, RowTarget, Screen,
 };
 use crossterm::event::KeyCode;
-use ratatui::{
-    layout::{Constraint, Direction, Layout},
-    Frame,
-};
+use ratatui::Frame;
 
 /// Revision history list (#250).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RevisionsVm {
     pub pane: ListPaneVm,
-    pub footer: String,
-    pub footer_colored: bool,
+    pub footer: FooterVm,
 }
 
 pub(crate) const HELP_TOPIC: HelpTopic = HelpTopic::Revisions;
@@ -361,16 +357,15 @@ fn revision_row_label(rev: &crate::domain::GistRevision, index: usize, now: u64)
 
 pub(crate) fn build_revisions_vm(state: &AppState) -> RevisionsVm {
     let rev = state.revision().cloned().unwrap_or_default();
-    let (footer, footer_colored) = if let Some(message) = &state.status {
-        (message.clone(), false)
+    let footer = FooterVm::text(if let Some(message) = &state.status {
+        message.clone()
     } else if rev.entries.is_none() {
-        ("Loading revisions…".to_string(), false)
+        "Loading revisions…".to_string()
     } else if let Some(err) = &rev.fetch_error {
-        (err.clone(), false)
+        err.clone()
     } else {
-        let file = state.revision_target_file_label();
-        (format!("file={file}"), false)
-    };
+        format!("file={}", state.revision_target_file_label())
+    });
 
     let gist_id = rev.gist_id.as_deref().unwrap_or("");
     let label = state
@@ -430,7 +425,6 @@ pub(crate) fn build_revisions_vm(state: &AppState) -> RevisionsVm {
             scrollbar: false,
         },
         footer,
-        footer_colored,
     }
 }
 
@@ -441,43 +435,25 @@ pub(crate) fn render_revisions_vm(
     chrome: &ChromeVm,
     layout: &mut MouseFrame,
 ) {
-    let area = frame.area();
-    let area = crate::tui::render_top_bar(
+    render_screen_frame(
         frame,
-        area,
-        &state.settings.theme(),
-        chrome.mouse_enabled,
+        state,
+        chrome,
         layout,
+        Some(&revs.footer),
+        true,
+        |frame, area, layout| {
+            render_list_pane(
+                frame,
+                area,
+                &revs.pane,
+                &state.settings.theme(),
+                chrome.mouse_enabled,
+                layout,
+                PaneTarget::List,
+            );
+        },
     );
-    let footer_lines =
-        crate::tui::render::wrap_line_count(&revs.footer, area.width.saturating_sub(2)).max(1);
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(3), Constraint::Length(footer_lines)])
-        .split(area);
-
-    render_list_pane(
-        frame,
-        chunks[0],
-        &revs.pane,
-        &state.settings.theme(),
-        chrome.mouse_enabled,
-        layout,
-        PaneTarget::List,
-    );
-    crate::tui::render_footer(
-        frame,
-        chunks[1],
-        "",
-        &revs.footer,
-        revs.footer_colored,
-        crate::tui::keymap::for_screen(&state.screen),
-        &state.settings.theme(),
-    );
-    if chrome.mouse_enabled {
-        let close = crate::tui::render_close_button(frame, area, &state.settings.theme());
-        layout.register(HitTarget::Close, close);
-    }
 }
 
 /// `RevisionsFetched` outcome. Returns [`LoopFlow::SkipIteration`] if the fetch belongs to

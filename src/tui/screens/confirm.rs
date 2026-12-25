@@ -37,7 +37,7 @@ pub(crate) struct ConfirmVm {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ConfirmBackgroundVm {
     /// Standard overwrite/upload/create backdrop: pre-built diff view model.
-    Diff(DiffVm),
+    Diff(Box<DiffVm>),
     /// Compaction confirm: gist info + file list.
     CompactGist(CompactGistBgVm),
     /// Missing group or nothing to show.
@@ -555,7 +555,7 @@ fn upload_prompt(state: &AppState, draft: &crate::tui::UploadDraft) -> ConfirmPr
 }
 
 fn diff_background(state: &AppState) -> ConfirmBackgroundVm {
-    ConfirmBackgroundVm::Diff(crate::tui::screens::diff::build_diff_vm(state))
+    ConfirmBackgroundVm::Diff(Box::new(crate::tui::screens::diff::build_diff_vm(state)))
 }
 
 fn on_off(flag: bool) -> &'static str {

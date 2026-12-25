@@ -2,6 +2,7 @@
 //! file (issue #287, Phase 2).
 
 use crate::tui::keys::{NavAction, PAGE_SCROLL};
+use crate::tui::render::screen_frame::render_screen_frame;
 use crate::tui::view_model::ChromeVm;
 use crate::tui::{
     AppState, HelpState, HelpTopic, HitTarget, KeyOutcome, MouseFrame, PaneHit, PaneTarget,
@@ -501,135 +502,133 @@ pub(crate) fn render_help_vm(
     chrome: &ChromeVm,
     layout: &mut MouseFrame,
 ) {
-    let area = frame.area();
-    let area = crate::tui::render_top_bar(
+    render_screen_frame(
         frame,
-        area,
-        &state.settings.theme(),
-        chrome.mouse_enabled,
+        state,
+        chrome,
         layout,
-    );
-    match &help.mode {
-        HelpModeVm::Index { items, selected } => {
-            let list_items: Vec<ListItem> = items
-                .iter()
-                .map(|item| ListItem::new(format!("  {:>2}  {}", item.key, item.title)))
-                .collect();
-            let list = List::new(list_items)
-                .block(
-                    Block::default()
-                        .title(crate::tui::render::fit_block_title(
-                            HELP_INDEX_TITLE,
-                            area.width,
-                        ))
-                        .borders(Borders::ALL)
-                        .border_type(BorderType::Rounded)
+        None,
+        true,
+        |frame, area, layout| {
+            match &help.mode {
+                HelpModeVm::Index { items, selected } => {
+                    let list_items: Vec<ListItem> = items
+                        .iter()
+                        .map(|item| ListItem::new(format!("  {:>2}  {}", item.key, item.title)))
+                        .collect();
+                    let list = List::new(list_items)
+                        .block(
+                            Block::default()
+                                .title(crate::tui::render::fit_block_title(
+                                    HELP_INDEX_TITLE,
+                                    area.width,
+                                ))
+                                .borders(Borders::ALL)
+                                .border_type(BorderType::Rounded)
+                                .style(state.settings.theme().base_style())
+                                .padding(Padding::horizontal(1)),
+                        )
                         .style(state.settings.theme().base_style())
-                        .padding(Padding::horizontal(1)),
-                )
-                .style(state.settings.theme().base_style())
-                .highlight_style(
-                    Style::default()
-                        .bg(state.settings.theme().accent)
-                        .fg(state.settings.theme().fg_on_accent)
-                        .add_modifier(Modifier::BOLD),
-                )
-                .highlight_symbol(crate::tui::render::list_pane::LIST_HIGHLIGHT_SYMBOL);
-            let mut list_state = ListState::default();
-            list_state.select(Some(*selected));
-            frame.render_stateful_widget(list, area, &mut list_state);
-            if chrome.mouse_enabled {
-                layout.register_pane(
-                    PaneTarget::List,
-                    PaneHit {
-                        rect: area,
-                        offset: list_state.offset(),
-                    },
-                    items.len(),
-                );
-                let title = Rect {
-                    height: area.height.min(1),
-                    ..area
-                };
-                crate::tui::render::hints::register_hints(
-                    frame,
-                    layout,
+                        .highlight_style(
+                            Style::default()
+                                .bg(state.settings.theme().accent)
+                                .fg(state.settings.theme().fg_on_accent)
+                                .add_modifier(Modifier::BOLD),
+                        )
+                        .highlight_symbol(crate::tui::render::list_pane::LIST_HIGHLIGHT_SYMBOL);
+                    let mut list_state = ListState::default();
+                    list_state.select(Some(*selected));
+                    frame.render_stateful_widget(list, area, &mut list_state);
+                    if chrome.mouse_enabled {
+                        layout.register_pane(
+                            PaneTarget::List,
+                            PaneHit {
+                                rect: area,
+                                offset: list_state.offset(),
+                            },
+                            items.len(),
+                        );
+                        let title = Rect {
+                            height: area.height.min(1),
+                            ..area
+                        };
+                        crate::tui::render::hints::register_hints(
+                            frame,
+                            layout,
+                            title,
+                            &["Enter", "Esc back"],
+                        );
+                    }
+                }
+                HelpModeVm::Topic {
                     title,
-                    &["Enter", "Esc back"],
-                );
-            }
-        }
-        HelpModeVm::Topic {
-            title,
-            lines,
-            scroll,
-            about_repo_line,
-        } => {
-            // Borders + horizontal padding: wrap to the inner width so a narrow
-            // pane reflows instead of clipping mid-word (#342).
-            let inner_width = area.width.saturating_sub(4) as usize;
-            let body_lines: Vec<Line<'static>> = lines
-                .iter()
-                .enumerate()
-                .flat_map(|(i, text)| {
-                    let underline = about_repo_line == &Some(i);
-                    crate::tui::render::wrap_hanging(text, inner_width)
-                        .into_iter()
-                        .map(move |part| {
-                            if underline {
-                                let repo = part.trim_start();
-                                let indent_len = part.len() - repo.len();
-                                let indent = part[..indent_len].to_string();
-                                Line::from(vec![
-                                    Span::raw(indent),
-                                    Span::styled(
-                                        repo.to_string(),
-                                        Style::default()
-                                            .fg(state.settings.theme().fg)
-                                            .add_modifier(Modifier::UNDERLINED),
-                                    ),
-                                ])
-                            } else {
-                                Line::from(part)
-                            }
+                    lines,
+                    scroll,
+                    about_repo_line,
+                } => {
+                    // Borders + horizontal padding: wrap to the inner width so a narrow
+                    // pane reflows instead of clipping mid-word (#342).
+                    let inner_width = area.width.saturating_sub(4) as usize;
+                    let body_lines: Vec<Line<'static>> = lines
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(i, text)| {
+                            let underline = about_repo_line == &Some(i);
+                            crate::tui::render::wrap_hanging(text, inner_width)
+                                .into_iter()
+                                .map(move |part| {
+                                    if underline {
+                                        let repo = part.trim_start();
+                                        let indent_len = part.len() - repo.len();
+                                        let indent = part[..indent_len].to_string();
+                                        Line::from(vec![
+                                            Span::raw(indent),
+                                            Span::styled(
+                                                repo.to_string(),
+                                                Style::default()
+                                                    .fg(state.settings.theme().fg)
+                                                    .add_modifier(Modifier::UNDERLINED),
+                                            ),
+                                        ])
+                                    } else {
+                                        Line::from(part)
+                                    }
+                                })
                         })
-                })
-                .collect();
-            frame.render_widget(
-                Paragraph::new(Text::from(body_lines))
-                    .style(state.settings.theme().base_style())
-                    .scroll((*scroll, 0))
-                    .block(
-                        Block::default()
-                            .title(crate::tui::render::fit_block_title(title, area.width))
-                            .borders(Borders::ALL)
-                            .border_type(BorderType::Rounded)
+                        .collect();
+                    frame.render_widget(
+                        Paragraph::new(Text::from(body_lines))
                             .style(state.settings.theme().base_style())
-                            .padding(Padding::horizontal(1)),
-                    ),
-                area,
-            );
-            if let (Some(repo_line), true) = (*about_repo_line, chrome.mouse_enabled) {
-                let visible_row = repo_line as i32 - *scroll as i32;
-                let inner_height = area.height.saturating_sub(2);
-                if visible_row >= 0 && (visible_row as u16) < inner_height {
-                    layout.register(
-                        HitTarget::Repo,
-                        Rect::new(
-                            area.x + 1,
-                            area.y + 1 + visible_row as u16,
-                            area.width.saturating_sub(2),
-                            1,
-                        ),
+                            .scroll((*scroll, 0))
+                            .block(
+                                Block::default()
+                                    .title(crate::tui::render::fit_block_title(title, area.width))
+                                    .borders(Borders::ALL)
+                                    .border_type(BorderType::Rounded)
+                                    .style(state.settings.theme().base_style())
+                                    .padding(Padding::horizontal(1)),
+                            ),
+                        area,
                     );
+                    if let (Some(repo_line), true) = (*about_repo_line, chrome.mouse_enabled) {
+                        let visible_row = repo_line as i32 - *scroll as i32;
+                        let inner_height = area.height.saturating_sub(2);
+                        if visible_row >= 0 && (visible_row as u16) < inner_height {
+                            layout.register(
+                                HitTarget::Repo,
+                                Rect::new(
+                                    area.x + 1,
+                                    area.y + 1 + visible_row as u16,
+                                    area.width.saturating_sub(2),
+                                    1,
+                                ),
+                            );
+                        }
+                    }
                 }
             }
-        }
-    }
-    if chrome.mouse_enabled {
-        let close = crate::tui::render_close_button(frame, area, &state.settings.theme());
-        layout.register(HitTarget::Close, close);
-    }
+        },
+    );
 }
 
 #[cfg(test)]
