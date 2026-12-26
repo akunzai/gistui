@@ -7,3 +7,8 @@ __pycache__/
 .playwright-cli/
 # Temporary local artifacts
 /tmp/
+
+# Local Project Agent Directories
+.agents/*
+!.agents/skills.json
+.claude/
