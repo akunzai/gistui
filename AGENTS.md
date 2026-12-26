@@ -15,3 +15,4 @@
 - Issue tracker workflow: `docs/agents/issue-tracker.md`
 - Triage labels: `docs/agents/triage-labels.md`
 - Domain and ADR discovery: `docs/agents/domain.md`
+- Terminal demo recording: use the `tcut` skill (declared in `.agents/skills.json`)
